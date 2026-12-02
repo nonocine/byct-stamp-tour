@@ -21,7 +21,7 @@ import { formatPhone } from './shared'
 
 const DEFAULT_TEXT = `[B.Y.C.T 스탬프투어]
 스탬프투어에 참여해 주셔서 고맙습니다!
-활동 소감문을 남겨 주세요. 기관별 우수작은 선물을 드려요.
+활동 소감문을 남겨 주세요.
 
 ▶ 소감문 쓰기
 ${ESSAY_WRITE_URL}`

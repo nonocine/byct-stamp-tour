@@ -214,6 +214,7 @@ export async function loadGiftOverview(supabase: SupabaseClient): Promise<{ dead
 }
 
 export interface GiftExportRow {
+  participant_id: string
   center_name: string
   name: string
   phone: string
@@ -244,6 +245,7 @@ export async function loadGiftExport(supabase: SupabaseClient): Promise<GiftExpo
       const mine = stamps.filter(s => s.participant_id === r.participant_id && s.center_id === r.center_id)
       const pf = profiles.get(r.participant_id)
       return {
+        participant_id: r.participant_id,
         center_name: centerName(r.center_id),
         name: pf?.name ?? mine[0]?.participant_name ?? '',
         phone: normalizePhone(pf?.phone ?? mine[0]?.participant_phone ?? ''),

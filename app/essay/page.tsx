@@ -339,7 +339,7 @@ export default function EssayPage() {
           {isRecipient && gift ? (
             <>🎁 기념품 대상자 소감문이 접수되었어요.<br />{formatDeadlineMonthDay(gift.deadline)}까지는 언제든 다시 들어와서 고칠 수 있어요.</>
           ) : (
-            <>🏆 잘 쓴 소감문은 기관에서 <b>우수작</b>으로 뽑혀 선물을 받을 수 있어요!<br />
+            <>💌 소감문을 남겨 주셔서 고마워요!<br />
             더 고치고 싶으면 언제든 다시 들어와서 고칠 수 있어요.</>
           )}
         </div>
@@ -402,7 +402,7 @@ export default function EssayPage() {
       {current.key === 'center' && (
         <section className="space-y-3">
           <h2 className="text-lg font-bold text-gray-900">어느 기관에서 한 활동을 써 볼까요?</h2>
-          <p className="text-sm text-gray-500">스탬프를 받은 기관 중에서 가장 기억에 남는 곳 한 곳을 골라 주세요. 그 기관에서 소감문을 읽고 우수작을 뽑아요.</p>
+          <p className="text-sm text-gray-500">스탬프를 받은 기관 중에서 가장 기억에 남는 곳 한 곳을 골라 주세요. 그 기관 선생님들이 소감문을 읽어요.</p>
           <div className="space-y-2">
             {centers.map(c => {
               const active = centerId === c.center_id

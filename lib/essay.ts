@@ -84,6 +84,10 @@ export interface EssayRow extends EssayFields {
   excellent_at: string | null
   created_at: string
   updated_at: string
+  /** /api/admin/essays 만 채운다 — 기념품 대상자(gift_recipients) 여부 */
+  gift_recipient?: boolean
+  /** /api/admin/essays 만 채운다 — 우리 기관 기념품 대상자가 다른 기관을 골라 쓴 소감문(읽기 전용) */
+  gift_other_center?: boolean
 }
 
 export const ESSAY_BUCKET = 'essay-photos'

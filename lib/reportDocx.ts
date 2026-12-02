@@ -338,7 +338,8 @@ export interface EssayDocItem {
   participant_name: string
   center_id: number
   center_name: string
-  is_excellent: boolean
+  /** 기념품 대상자(gift_recipients) — 이름 옆에 '★ 기념품 대상자' */
+  is_gift_recipient: boolean
   photo_url: string | null
   sections: { title: string; body: string }[]
 }
@@ -448,7 +449,7 @@ export async function downloadEssayBookDocx(
         spacing: { after: 160 },
         children: [
           new TextRun({ text: it.participant_name, bold: true, font: FONT, size: 30 }),
-          ...(it.is_excellent ? [new TextRun({ text: '  ★ 우수작', bold: true, font: FONT, size: 22, color: 'C47F00' })] : []),
+          ...(it.is_gift_recipient ? [new TextRun({ text: '  ★ 기념품 대상자', bold: true, font: FONT, size: 22, color: 'C47F00' })] : []),
         ],
       }))
       blocks.push(new Paragraph({
