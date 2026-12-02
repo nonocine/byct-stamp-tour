@@ -4,6 +4,8 @@ import { Stamp, RefreshCw, Trash2 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { ORGANIZATIONS } from '@/lib/data'
 import OrgIcon from '@/components/OrgIcon'
+import { fetchProgramsByOrg } from '@/lib/programs'
+import { resolveStampProgram, assertStampProgram } from '@/lib/stampProgram'
 import type { AdminUser } from '@/components/AdminProvider'
 import {
   formatDate,
@@ -156,10 +158,27 @@ export default function ApplicationTab({ admin, onPendingCountChange }: Props) {
   async function handleIssueStamp(app: ApplicationRow) {
     if (admin.role === 'center' && admin.center_id !== app.center_id) return
 
-    if (!confirm(`"${app.participant_name}" 님에게 ${app.center_name} 스탬프를 발급하시겠습니까?`)) return
+    // 회차 결정 — 신청 기록의 프로그램을 그대로 쓰고, 없으면 기관 프로그램으로 판단.
+    // 결정할 수 없으면(프로그램 2개 이상 / 0개) 여기서는 발급하지 않고 스탬프 발급 탭으로 안내.
+    const stampProgram = resolveStampProgram(
+      { program_id: app.program_id ?? null, program_title: app.program_title ?? null },
+      app.program_id && app.program_title ? [] : await fetchProgramsByOrg(app.center_id),
+    )
+    if (!stampProgram) {
+      alert(
+        '신청 기록에 참여 프로그램(회차) 정보가 없어 여기서 발급할 수 없습니다.\n' +
+          '"스탬프 발급" 탭에서 전화번호로 검색한 뒤 프로그램을 선택해 발급해주세요.',
+      )
+      return
+    }
+
+    if (!confirm(
+      `"${app.participant_name}" 님에게 ${app.center_name} 스탬프를 발급하시겠습니까?\n프로그램: ${stampProgram.program_title}`,
+    )) return
 
     setProcessingAppId(app.id)
     try {
+      assertStampProgram(stampProgram)
       // 1) 이미 스탬프가 있는지 확인 (1기관 1스탬프 원칙)
       const { data: existing } = await supabase
         .from('stamp_records')
@@ -175,6 +194,8 @@ export default function ApplicationTab({ admin, onPendingCountChange }: Props) {
           participant_phone: app.participant_phone,
           center_id: app.center_id,
           center_name: app.center_name,
+          program_id: stampProgram.program_id,
+          program_title: stampProgram.program_title,
           approved_by: admin.name,
         })
         if (stampErr) throw stampErr

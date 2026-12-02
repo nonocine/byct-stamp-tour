@@ -7,6 +7,13 @@ import { supabase } from '@/lib/supabase'
 import { ORGANIZATIONS } from '@/lib/data'
 import { fetchProgramsByOrg } from '@/lib/programs'
 import type { Program } from '@/lib/types'
+import {
+  fetchAppliedProgram,
+  resolveStampProgram,
+  assertStampProgram,
+  type AppliedProgram,
+  type StampProgram,
+} from '@/lib/stampProgram'
 import type { AdminUser } from '@/components/AdminProvider'
 import {
   formatPhone,
@@ -17,6 +24,13 @@ import {
 
 interface Props {
   admin: AdminUser
+}
+
+const APP_STATUS_LABEL: Record<string, string> = {
+  pending: '신청 대기중',
+  waiting: '대기열',
+  approved: '승인됨',
+  rejected: '거절됨',
 }
 
 export default function StampTab({ admin }: Props) {
@@ -30,6 +44,9 @@ export default function StampTab({ admin }: Props) {
   const [alreadyStamped, setAlreadyStamped] = useState(false)
   const [existingStampId, setExistingStampId] = useState<string | null>(null)
   const [existingStampDate, setExistingStampDate] = useState<string | null>(null)
+  const [existingStampProgram, setExistingStampProgram] = useState<string | null>(null)
+  // 참가자가 이 기관에 신청한 프로그램 (undefined = 아직 조회 전, null = 신청 기록 없음)
+  const [appliedProgram, setAppliedProgram] = useState<AppliedProgram | null | undefined>(undefined)
   const [hasReview, setHasReview] = useState(false)
   const [recheckingReview, setRecheckingReview] = useState(false)
   const [searchError, setSearchError] = useState('')
@@ -65,13 +82,34 @@ export default function StampTab({ admin }: Props) {
 
   // 해당 기관에 등록된 프로그램 목록 로드
   //  - 1개면 자동 선택 후 바로 발급 가능, 2개 이상이면 발급 전 선택 필요
-  async function loadPrograms(orgId: number) {
+  async function loadPrograms(orgId: number): Promise<Program[]> {
     const list = await fetchProgramsByOrg(orgId)
     setPrograms(list)
     setSelectedProgramId(list.length === 1 ? list[0].id : '')
+    return list
   }
 
+  // 참가자의 신청 기록을 읽어 회차를 자동 결정 → 드롭다운 기본값으로 설정 (관리자가 바꿀 수 있음)
+  async function loadAppliedProgram(profileId: string, orgId: number, list: Program[]) {
+    const applied = await fetchAppliedProgram(profileId, orgId)
+    setAppliedProgram(applied)
+    const resolved = resolveStampProgram(applied, list)
+    setSelectedProgramId(resolved?.program_id ?? (list.length === 1 ? list[0].id : ''))
+  }
+
+  // 신청한 프로그램이 기관 목록에서 삭제된 경우에도 선택지로 남겨 둔다
+  const appliedMissing =
+    !!appliedProgram?.program_id &&
+    !!appliedProgram.program_title &&
+    !programs.some(p => p.id === appliedProgram.program_id)
+  const optionCount = programs.length + (appliedMissing ? 1 : 0)
+
   const selectedProgram = programs.find(p => p.id === selectedProgramId) ?? null
+  const selectedStampProgram: StampProgram | null = selectedProgram
+    ? { program_id: selectedProgram.id, program_title: selectedProgram.title }
+    : appliedMissing && selectedProgramId === appliedProgram!.program_id
+      ? { program_id: appliedProgram!.program_id!, program_title: appliedProgram!.program_title! }
+      : null
 
   // 같은 이름의 프로그램이 날짜만 다르게 여러 개면 "플라워 메이커 (2026-06-20)" 처럼 날짜를 붙여 구분
   function programLabel(p: Program): string {
@@ -82,13 +120,14 @@ export default function StampTab({ admin }: Props) {
   async function checkDuplicate(profileId: string, orgId: number) {
     const { data } = await supabase
       .from('stamp_records')
-      .select('id, stamped_at')
+      .select('id, stamped_at, program_title')
       .eq('participant_id', profileId)
       .eq('center_id', orgId)
       .maybeSingle()
     setAlreadyStamped(!!data)
     setExistingStampId(data?.id ?? null)
     setExistingStampDate(data?.stamped_at ?? null)
+    setExistingStampProgram(data?.program_title ?? null)
   }
 
   // 해당 참가자가 해당 기관에 만족도 평가를 완료했는지 확인
@@ -123,6 +162,9 @@ export default function StampTab({ admin }: Props) {
     setAlreadyStamped(false)
     setExistingStampId(null)
     setExistingStampDate(null)
+    setExistingStampProgram(null)
+    setAppliedProgram(undefined)
+    setSelectedProgramId(programs.length === 1 ? programs[0].id : '')
     setHasReview(false)
     setStampSuccess(false)
     setCancelSuccess(false)
@@ -144,13 +186,11 @@ export default function StampTab({ admin }: Props) {
       if (error) throw error
       if (!profile) { setSearchError('해당 전화번호로 등록된 참여자가 없습니다'); return }
       setFoundProfile(profile)
-      if (admin.role === 'center' && admin.center_id) {
-        await checkDuplicate(profile.id, admin.center_id)
-        await checkReview(profile.id, admin.center_id)
-      }
-      if (admin.role === 'super' && selectedOrgId) {
-        await checkDuplicate(profile.id, selectedOrgId)
-        await checkReview(profile.id, selectedOrgId)
+      const orgId = admin.role === 'center' ? admin.center_id : selectedOrgId
+      if (orgId) {
+        await checkDuplicate(profile.id, orgId)
+        await checkReview(profile.id, orgId)
+        await loadAppliedProgram(profile.id, orgId, programs)
       }
     } catch (e: any) {
       setSearchError(e.message ?? '오류가 발생했습니다')
@@ -162,10 +202,11 @@ export default function StampTab({ admin }: Props) {
   async function handleOrgSelect(orgId: number) {
     setSelectedOrgId(orgId)
     resetStampStatus()
-    await loadPrograms(orgId)
+    const list = await loadPrograms(orgId)
     if (foundProfile) {
       await checkDuplicate(foundProfile.id, orgId)
       await checkReview(foundProfile.id, orgId)
+      await loadAppliedProgram(foundProfile.id, orgId, list)
     }
   }
 
@@ -178,22 +219,27 @@ export default function StampTab({ admin }: Props) {
       alert('해당 참가자가 아직 만족도 평가를 완료하지 않았습니다.')
       return
     }
-    // 프로그램이 2개 이상이면 어느 프로그램 참여인지 선택 필수
-    if (programs.length >= 2 && !selectedProgram) {
-      alert('참여한 프로그램을 선택해주세요.')
+    // 회차(프로그램) 없이 발급 금지 — 신청 기록으로 결정되지 않으면 관리자가 선택해야 함
+    if (!selectedStampProgram) {
+      alert(
+        optionCount === 0
+          ? '이 기관에 등록된 프로그램이 없어 스탬프를 발급할 수 없습니다.\n프로그램을 먼저 등록해주세요.'
+          : '참여한 프로그램(회차)을 선택해주세요.',
+      )
       return
     }
     setStamping(true)
     setSearchError('')
     try {
+      assertStampProgram(selectedStampProgram)
       const { data: inserted, error } = await supabase.from('stamp_records').insert({
         participant_id: foundProfile.id,
         participant_name: foundProfile.name,
         participant_phone: foundProfile.phone,
         center_id: selectedOrgId,
         center_name: org.name,
-        program_title: selectedProgram?.title ?? null,
-        program_id: selectedProgram?.id ?? null,
+        program_title: selectedStampProgram.program_title,
+        program_id: selectedStampProgram.program_id,
         approved_by: admin.name,
       }).select('id, stamped_at').single()
       if (error) throw error
@@ -202,6 +248,7 @@ export default function StampTab({ admin }: Props) {
       setCancelSuccess(false)
       setExistingStampId(inserted?.id ?? null)
       setExistingStampDate(inserted?.stamped_at ?? null)
+      setExistingStampProgram(selectedStampProgram.program_title)
     } catch (e: any) {
       setSearchError(e.message ?? '스탬프 발급에 실패했습니다')
     } finally {
@@ -411,6 +458,25 @@ export default function StampTab({ admin }: Props) {
                 {selectedOrgId && (
                   <div className="flex justify-between"><span className="text-xs text-gray-500">발급 기관</span><span className="text-sm font-medium text-gray-800">{ORGANIZATIONS.find(o => o.id === selectedOrgId)?.name}</span></div>
                 )}
+                {selectedOrgId && appliedProgram !== undefined && (
+                  <div className="flex justify-between items-start gap-3">
+                    <span className="text-xs text-gray-500 flex-shrink-0">신청 프로그램</span>
+                    {appliedProgram?.program_title ? (
+                      <span className="text-sm font-semibold text-blue-700 text-right">
+                        {appliedProgram.program_title}
+                        {appliedProgram.status && appliedProgram.status !== 'approved' && (
+                          <span className="ml-1 text-[11px] font-medium text-gray-400">
+                            ({APP_STATUS_LABEL[appliedProgram.status] ?? appliedProgram.status})
+                          </span>
+                        )}
+                      </span>
+                    ) : (
+                      <span className="text-sm text-gray-400 text-right">
+                        {appliedProgram ? '신청 기록에 프로그램 정보 없음' : '신청 기록 없음'}
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
               <div className="px-5 pb-5 space-y-2">
                 {!selectedOrgId ? (
@@ -444,6 +510,9 @@ export default function StampTab({ admin }: Props) {
                       {existingStampDate && (
                         <p className="text-xs text-amber-600 mt-1 ml-7">발급일: {formatDate(existingStampDate)}</p>
                       )}
+                      {existingStampProgram && (
+                        <p className="text-xs text-amber-600 mt-0.5 ml-7">발급 프로그램: {existingStampProgram}</p>
+                      )}
                     </div>
                     <button
                       onClick={handleCancelStamp}
@@ -456,26 +525,45 @@ export default function StampTab({ admin }: Props) {
                   </>
                 ) : (
                   <>
-                    {programs.length >= 2 ? (
+                    {optionCount >= 2 ? (
                       <div>
-                        <label className="block text-xs font-semibold text-gray-500 mb-1.5">참여 프로그램 선택</label>
+                        <label className="block text-xs font-semibold text-gray-500 mb-1.5">참여 프로그램(회차) 선택</label>
                         <select
                           value={selectedProgramId}
                           onChange={e => setSelectedProgramId(e.target.value)}
-                          className="w-full px-4 py-3 rounded-xl border border-gray-200 bg-gray-50 text-sm focus:outline-none focus:ring-2 focus:ring-gray-800"
+                          className={`w-full px-4 py-3 rounded-xl border bg-gray-50 text-sm focus:outline-none focus:ring-2 focus:ring-gray-800 ${
+                            selectedStampProgram ? 'border-gray-200' : 'border-red-300'
+                          }`}
                         >
                           <option value="">프로그램을 선택하세요</option>
+                          {appliedMissing && (
+                            <option value={appliedProgram!.program_id!}>{appliedProgram!.program_title} (신청)</option>
+                          )}
                           {programs.map(p => (
-                            <option key={p.id} value={p.id}>{programLabel(p)}</option>
+                            <option key={p.id} value={p.id}>
+                              {programLabel(p)}{appliedProgram?.program_id === p.id ? ' (신청)' : ''}
+                            </option>
                           ))}
                         </select>
+                        {!selectedStampProgram && (
+                          <p className="text-xs text-red-500 mt-1.5">
+                            신청 기록으로 회차를 확인할 수 없습니다. 참여한 프로그램을 선택해야 발급할 수 있습니다.
+                          </p>
+                        )}
+                        {selectedStampProgram && appliedProgram?.program_id && selectedStampProgram.program_id !== appliedProgram.program_id && (
+                          <p className="text-xs text-amber-600 mt-1.5">신청한 프로그램과 다른 회차가 선택되었습니다.</p>
+                        )}
                       </div>
-                    ) : programs.length === 1 ? (
+                    ) : optionCount === 1 ? (
                       <div className="flex justify-between items-center bg-gray-50 border border-gray-200 rounded-xl px-4 py-2.5">
                         <span className="text-xs text-gray-500">참여 프로그램</span>
-                        <span className="text-sm font-medium text-gray-800">{selectedProgram ? programLabel(selectedProgram) : ''}</span>
+                        <span className="text-sm font-medium text-gray-800">{selectedStampProgram?.program_title ?? ''}</span>
                       </div>
-                    ) : null}
+                    ) : (
+                      <div className="bg-red-50 border border-red-100 rounded-xl px-4 py-2.5 text-xs text-red-600">
+                        이 기관에 등록된 프로그램이 없어 스탬프를 발급할 수 없습니다. 프로그램을 먼저 등록해주세요.
+                      </div>
+                    )}
                     <div className="flex items-center gap-2">
                       <span
                         className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold flex-shrink-0 ${
@@ -486,7 +574,7 @@ export default function StampTab({ admin }: Props) {
                         {hasReview ? <CheckCircle size={15} /> : <Clock size={15} />}
                         {hasReview ? '평가 완료' : '평가 미완료'}
                       </span>
-                      <button onClick={handleStamp} disabled={stamping || !hasReview || (programs.length >= 2 && !selectedProgram)} className="flex-1 py-4 bg-blue-600 text-white font-bold text-base rounded-2xl hover:bg-blue-700 active:scale-95 transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2">
+                      <button onClick={handleStamp} disabled={stamping || !hasReview || !selectedStampProgram} className="flex-1 py-4 bg-blue-600 text-white font-bold text-base rounded-2xl hover:bg-blue-700 active:scale-95 transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2">
                         <Stamp size={18} />
                         {stamping ? '발급 중...' : '스탬프 발급'}
                       </button>
