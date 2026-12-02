@@ -8,10 +8,13 @@
  *   · 이미 쓴 소감문이 있으면 불러와서 고쳐 쓴다.
  *   · 쓰는 중인 글은 이 기기에 임시 저장(새로고침·뒤로가기로 날아가지 않게).
  *   · 사진은 카메라·갤러리 둘 다 고를 수 있게 capture 속성을 쓰지 않는다. 올리기 전에 압축.
+ *   · 기념품 대상자는 질문 4개 뒤에 '소감 본문'(공백 제외 300자 이상) 단계가 더 있고,
+ *     마감(gift_config.essay_deadline 한국시간 23:59:59) 뒤에는 제출·수정이 막힌다.
+ *     대상자가 아니면 지금까지와 똑같다.
  */
 import Link from 'next/link'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, Camera, Check, ImagePlus, Loader2, PartyPopper, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Camera, Check, Gift, ImagePlus, Loader2, PartyPopper, X } from 'lucide-react'
 import { useAuth } from '@/components/AuthProvider'
 import OrgIcon from '@/components/OrgIcon'
 import { getOrgById } from '@/lib/data'
@@ -25,12 +28,22 @@ import {
   type EssayFields,
   type EssayRow,
 } from '@/lib/essay'
+import {
+  ESSAY_TEXT_MAX,
+  ESSAY_TEXT_MIN,
+  countEssayChars,
+  essayTextProblem,
+  formatDeadlineMonthDay,
+  type MyGiftStatus,
+} from '@/lib/gift'
 
 type Center = { center_id: number; center_name: string }
 
 const DRAFT_KEY = (pid: string) => `byct_essay_draft_${pid}`
 
-function readDraft(pid: string): { centerId: number | null; fields: EssayFields } | null {
+type Draft = { centerId: number | null; fields: EssayFields; essayText?: string }
+
+function readDraft(pid: string): Draft | null {
   try {
     const raw = localStorage.getItem(DRAFT_KEY(pid))
     return raw ? JSON.parse(raw) : null
@@ -38,7 +51,7 @@ function readDraft(pid: string): { centerId: number | null; fields: EssayFields 
     return null
   }
 }
-function writeDraft(pid: string, v: { centerId: number | null; fields: EssayFields }) {
+function writeDraft(pid: string, v: Draft) {
   try { localStorage.setItem(DRAFT_KEY(pid), JSON.stringify(v)) } catch {}
 }
 function clearDraft(pid: string) {
@@ -58,6 +71,8 @@ export default function EssayPage() {
   const [loadError, setLoadError] = useState<string | null>(null)
   const [centers, setCenters] = useState<Center[]>([])
   const [saved, setSaved] = useState<EssayRow | null>(null)
+  const [gift, setGift] = useState<MyGiftStatus | null>(null)
+  const [essayText, setEssayText] = useState('')
 
   const [centerId, setCenterId] = useState<number | null>(null)
   const [fields, setFields] = useState<EssayFields>(EMPTY_ESSAY)
@@ -100,15 +115,18 @@ export default function EssayPage() {
         }
         const cs = (payload?.centers ?? []) as Center[]
         const essay = (payload?.essay ?? null) as EssayRow | null
+        const g = (payload?.gift ?? null) as MyGiftStatus | null
         setCenters(cs)
         setSaved(essay)
+        setGift(g)
 
         const draft = readDraft(profile.id)
         const base: EssayFields = essay
           ? { q_activity: essay.q_activity, q_memory: essay.q_memory, q_feeling: essay.q_feeling, q_message: essay.q_message }
           : EMPTY_ESSAY
         setFields(draft?.fields ?? base)
-        const preferred = draft?.centerId ?? essay?.center_id ?? null
+        setEssayText(draft?.essayText ?? essay?.essay_text ?? '')
+        const preferred = draft?.centerId ?? essay?.center_id ?? (g?.recipient ? g.center_id : null)
         if (preferred !== null && cs.some(c => c.center_id === preferred)) setCenterId(preferred)
         else if (cs.length === 1) setCenterId(cs[0].center_id)
       } catch {
@@ -123,21 +141,25 @@ export default function EssayPage() {
   // 쓰는 중인 글 임시 저장
   useEffect(() => {
     if (!profile || loading || done) return
-    writeDraft(profile.id, { centerId, fields })
-  }, [profile, centerId, fields, loading, done])
+    writeDraft(profile.id, { centerId, fields, essayText })
+  }, [profile, centerId, fields, essayText, loading, done])
 
   useEffect(() => () => { if (photoPreview) URL.revokeObjectURL(photoPreview) }, [photoPreview])
 
   // ── 단계 ──────────────────────────────────────────────────────────────
   const showCenterStep = centers.length > 1
+  const isRecipient = !!gift?.recipient
   const steps = useMemo(() => {
     const s: { key: string; label: string }[] = []
     if (showCenterStep) s.push({ key: 'center', label: '기관' })
     ESSAY_QUESTIONS.forEach((q, i) => s.push({ key: q.key, label: `질문 ${i + 1}` }))
+    if (isRecipient) s.push({ key: 'body', label: '소감 본문' })
     s.push({ key: 'photo', label: '사진' })
     s.push({ key: 'review', label: '확인' })
     return s
-  }, [showCenterStep])
+  }, [showCenterStep, isRecipient])
+  const essayChars = countEssayChars(essayText)
+  const bodyReady = !isRecipient || essayChars >= ESSAY_TEXT_MIN
   const current = steps[Math.min(step, steps.length - 1)]
   const question = ESSAY_QUESTIONS.find(q => q.key === current?.key)
   const centerName = centers.find(c => c.center_id === centerId)?.center_name ?? ''
@@ -147,6 +169,7 @@ export default function EssayPage() {
 
   function stepProblem(key: string): string | null {
     if (key === 'center') return centerId === null ? '어느 기관 이야기를 쓸지 골라 주세요.' : null
+    if (key === 'body') return essayTextProblem(essayText)
     const q = ESSAY_QUESTIONS.find(x => x.key === key)
     return q ? questionProblem(q, fields[q.key]) : null
   }
@@ -201,6 +224,7 @@ export default function EssayPage() {
       const fd = new FormData()
       fd.set('center_id', String(centerId))
       for (const q of ESSAY_QUESTIONS) fd.set(q.key, fields[q.key])
+      if (isRecipient) fd.set('essay_text', essayText)
       if (photoBlob) fd.set('photo', photoBlob, 'essay.jpg')
       else if (removePhoto) fd.set('remove_photo', '1')
 
@@ -212,6 +236,7 @@ export default function EssayPage() {
       }
       clearDraft(profile.id)
       setSaved(payload.essay as EssayRow)
+      if (isRecipient) setGift(g => (g ? { ...g, submitted: true } : g))
       setPhotoBlob(null)
       setPhotoPreview(null)
       setRemovePhoto(false)
@@ -259,6 +284,26 @@ export default function EssayPage() {
     )
   }
 
+  // 기념품 대상자 — 마감 후에는 제출·수정 불가
+  if (gift?.recipient && gift.closed) {
+    return (
+      <div className="px-4 py-10">
+        <div className="bg-white border border-gray-100 rounded-2xl p-6 text-center shadow-sm">
+          <p className="text-4xl mb-3">⏰</p>
+          <p className="text-lg font-bold text-gray-900 mb-2">소감문 제출 기간이 끝났어요</p>
+          <p className="text-sm text-gray-500 mb-5">
+            {gift.submitted
+              ? '제출한 소감문은 잘 보관되어 있어요. 참여해 줘서 고마워요!'
+              : `기념품 대상자 소감문은 ${formatDeadlineMonthDay(gift.deadline)}까지 받았어요. 궁금한 점은 ${gift.center_name ?? '기관'} 선생님께 문의해 주세요.`}
+          </p>
+          <Link href="/" className="inline-block bg-blue-600 text-white font-bold px-6 py-3 rounded-xl">
+            홈으로
+          </Link>
+        </div>
+      </div>
+    )
+  }
+
   if (centers.length === 0) {
     return (
       <div className="px-4 py-10">
@@ -281,6 +326,9 @@ export default function EssayPage() {
       <div className="px-4 py-8 space-y-5">
         <div className="rounded-3xl p-7 text-center text-white shadow-lg" style={{ background: 'linear-gradient(135deg,#1a3a8c,#6d4fd8)' }}>
           <PartyPopper className="mx-auto mb-3" size={48} />
+          {isRecipient && (
+            <p className="inline-block mb-2 bg-white/20 rounded-full px-3 py-1 text-sm font-bold">🎁 소감문 제출 완료</p>
+          )}
           <p className="text-2xl font-black mb-2">{praise}</p>
           <p className="text-base text-white/90 leading-relaxed">
             {profile.name} 님의 소감문이 {done.created ? '잘 제출되었어요' : '잘 고쳐졌어요'}.<br />
@@ -288,8 +336,12 @@ export default function EssayPage() {
           </p>
         </div>
         <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-sm text-amber-800 leading-relaxed">
-          🏆 잘 쓴 소감문은 기관에서 <b>우수작</b>으로 뽑혀 선물을 받을 수 있어요!<br />
-          더 고치고 싶으면 언제든 다시 들어와서 고칠 수 있어요.
+          {isRecipient && gift ? (
+            <>🎁 기념품 대상자 소감문이 접수되었어요.<br />{formatDeadlineMonthDay(gift.deadline)}까지는 언제든 다시 들어와서 고칠 수 있어요.</>
+          ) : (
+            <>🏆 잘 쓴 소감문은 기관에서 <b>우수작</b>으로 뽑혀 선물을 받을 수 있어요!<br />
+            더 고치고 싶으면 언제든 다시 들어와서 고칠 수 있어요.</>
+          )}
         </div>
         <div className="grid grid-cols-2 gap-3">
           <button
@@ -322,6 +374,16 @@ export default function EssayPage() {
           <p className="mt-1 text-sm text-gray-500">이미 쓴 소감문을 불러왔어요. 고치고 싶은 부분만 바꿔 주세요.</p>
         )}
       </div>
+
+      {isRecipient && gift && (
+        <div className="flex items-start gap-2.5 rounded-2xl bg-orange-50 border border-orange-200 p-3.5 text-sm text-orange-900">
+          <Gift size={18} className="mt-0.5 flex-shrink-0 text-orange-500" />
+          <p className="leading-relaxed">
+            <b>기념품 대상자</b>로 선정되었어요! 소감 본문을 <b>공백 제외 {ESSAY_TEXT_MIN}자 이상</b> 써서{' '}
+            <b>{formatDeadlineMonthDay(gift.deadline)}</b>까지 제출해 주세요. 마감 전까지는 고칠 수 있어요.
+          </p>
+        </div>
+      )}
 
       {/* 진행 단계 */}
       <div>
@@ -389,6 +451,32 @@ export default function EssayPage() {
         </section>
       )}
 
+      {/* 소감 본문 (기념품 대상자) */}
+      {current.key === 'body' && (
+        <section className="space-y-3">
+          {centerName && <p className="text-xs font-semibold text-gray-400">📍 {centerName}</p>}
+          <h2 className="text-xl font-black text-gray-900 leading-snug">소감 본문</h2>
+          <p className="text-sm text-gray-500">
+            스탬프투어에 참여하면서 한 활동, 기억에 남는 일, 느낀 점과 달라진 점을 이어서 한 편의 글로 써 주세요.
+            앞에서 쓴 답을 바탕으로 더 자세히 풀어 써도 좋아요.
+          </p>
+          <textarea
+            value={essayText}
+            onChange={e => setEssayText(e.target.value)}
+            maxLength={ESSAY_TEXT_MAX}
+            rows={14}
+            placeholder="예) 처음 청소년수련관에 갔을 때는 조금 어색했지만…"
+            className="w-full rounded-2xl border-2 border-gray-200 bg-white px-4 py-4 text-[17px] leading-relaxed text-gray-900 placeholder:text-gray-400 outline-none focus:border-blue-500"
+          />
+          <div className="flex justify-between text-xs">
+            <span className="text-gray-400">공백·줄바꿈은 글자 수에 넣지 않아요</span>
+            <span aria-live="polite" className={essayChars >= ESSAY_TEXT_MIN ? 'text-blue-600 font-bold' : 'text-orange-600 font-semibold'}>
+              공백 제외 {essayChars} / {ESSAY_TEXT_MIN}자
+            </span>
+          </div>
+        </section>
+      )}
+
       {/* 사진 */}
       {current.key === 'photo' && (
         <section className="space-y-3">
@@ -443,6 +531,14 @@ export default function EssayPage() {
                 <p className="text-[15px] text-gray-800 whitespace-pre-wrap leading-relaxed">{fields[q.key].trim()}</p>
               </div>
             ))}
+            {isRecipient && (
+              <div>
+                <p className="text-xs font-bold text-gray-400 mb-1">
+                  소감 본문 · 공백 제외 {essayChars} / {ESSAY_TEXT_MIN}자
+                </p>
+                <p className="text-[15px] text-gray-800 whitespace-pre-wrap leading-relaxed">{essayText.trim()}</p>
+              </div>
+            )}
           </div>
           <p className="text-xs text-gray-400">고치고 싶은 곳이 있으면 '이전'을 눌러 돌아갈 수 있어요.</p>
         </section>
@@ -465,7 +561,7 @@ export default function EssayPage() {
         {isLast ? (
           <button
             onClick={submit}
-            disabled={submitting || photoBusy}
+            disabled={submitting || photoBusy || !bodyReady}
             className="flex-[2] py-4 rounded-2xl bg-blue-600 text-white text-lg font-black flex items-center justify-center gap-2 disabled:opacity-60"
           >
             {submitting ? <><Loader2 className="animate-spin" size={20} /> 보내는 중...</> : saved ? '고친 내용 저장하기' : '소감문 제출하기 🎉'}

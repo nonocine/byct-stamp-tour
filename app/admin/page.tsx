@@ -14,8 +14,10 @@ import ProgramTab from './tabs/ProgramTab'
 import ReportTab from './tabs/ReportTab'
 import LinkTab from './tabs/LinkTab'
 import EssayTab from './tabs/EssayTab'
+import GiftTab from './tabs/GiftTab'
+import GiftStatusTab from './tabs/GiftStatusTab'
 
-type Tab = 'dashboard' | 'stamp' | 'participants' | 'admins' | 'links' | 'reviews' | 'applications' | 'programs' | 'reports' | 'essays'
+type Tab = 'dashboard' | 'stamp' | 'participants' | 'admins' | 'links' | 'reviews' | 'applications' | 'programs' | 'reports' | 'essays' | 'gifts' | 'giftStatus'
 
 export default function AdminPage() {
   const router = useRouter()
@@ -67,6 +69,8 @@ export default function AdminPage() {
     { key: 'participants', label: '참가자 관리' },
     { key: 'reviews', label: '평가 모아보기' },
     { key: 'essays', label: '소감문' },
+    { key: 'gifts', label: '기념품 대상자' },
+    ...(admin.role === 'super' ? [{ key: 'giftStatus' as Tab, label: '기념품 현황' }] : []),
     { key: 'links', label: '기관 링크' },
     { key: 'programs', label: '프로그램 관리' },
     { key: 'reports', label: '보고서' },
@@ -112,6 +116,8 @@ export default function AdminPage() {
       {tab === 'participants' && <ParticipantTab admin={admin} />}
       {tab === 'reviews' && <ReviewTab admin={admin} />}
       {tab === 'essays' && <EssayTab admin={admin} />}
+      {tab === 'gifts' && <GiftTab admin={admin} />}
+      {tab === 'giftStatus' && admin.role === 'super' && <GiftStatusTab />}
       {tab === 'links' && <LinkTab admin={admin} />}
       {tab === 'programs' && <ProgramTab admin={admin} />}
       {tab === 'reports' && <ReportTab admin={admin} />}

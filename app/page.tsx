@@ -10,6 +10,7 @@ const PREVIEW_COUNT = 8
 import OrgIcon from '@/components/OrgIcon'
 import { useAuth } from '@/components/AuthProvider'
 import PushNotificationButton from '@/components/PushNotificationButton'
+import GiftBanner from '@/components/GiftBanner'
 
 export default function HomePage() {
   const { profile, loading } = useAuth()
@@ -36,6 +37,9 @@ export default function HomePage() {
 
   return (
     <div className="px-4 py-5 space-y-5">
+      {/* 기념품 대상자 배너 (대상자에게만 보임) */}
+      {!loading && profile && <GiftBanner profile={profile} />}
+
       {/* 히어로 배너 */}
       <div className="relative overflow-hidden rounded-3xl text-white" style={{ backgroundColor: '#1a3a8c' }}>
         {/* 배경 원형 패턴 */}

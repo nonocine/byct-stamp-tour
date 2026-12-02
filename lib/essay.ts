@@ -77,6 +77,8 @@ export interface EssayRow extends EssayFields {
   center_id: number
   center_name: string
   photo_url: string | null
+  /** 소감 본문 (기념품 대상자 필수, 공백 제외 300자 이상) — lib/gift.ts */
+  essay_text?: string | null
   is_excellent: boolean
   excellent_by: string | null
   excellent_at: string | null
