@@ -12,6 +12,7 @@ import {
   type GiftEssay,
   type GiftOverviewRow,
   type GiftRecipientRow,
+  type GiftSummary,
   type MyGiftStatus,
 } from '@/lib/gift'
 
@@ -106,10 +107,14 @@ export async function loadGiftCenter(supabase: SupabaseClient, centerId: number)
         .order('stamped_at', { ascending: true })
         .range(a, b),
     ),
-    fetchAll<{ id: string; participant_id: string; selected_by: string | null; selected_at: string; delivered_at: string | null; delivered_by: string | null }>((a, b) =>
+    fetchAll<{
+      id: string; participant_id: string; selected_by: string | null; selected_at: string
+      delivered_at: string | null; delivered_by: string | null
+      receiver_name: string | null; signature_path: string | null; signed_at: string | null
+    }>((a, b) =>
       supabase
         .from('gift_recipients')
-        .select('id, participant_id, selected_by, selected_at, delivered_at, delivered_by')
+        .select('id, participant_id, selected_by, selected_at, delivered_at, delivered_by, receiver_name, signature_path, signed_at')
         .eq('center_id', centerId)
         .order('selected_at', { ascending: true })
         .range(a, b),
@@ -161,10 +166,11 @@ export async function loadGiftCenter(supabase: SupabaseClient, centerId: number)
     })
     .sort((a, b) => a.name.localeCompare(b.name, 'ko'))
 
-  const recipientRows: GiftRecipientRow[] = recipients.map(r => {
+  const recipientRows: GiftRecipientRow[] = recipients.map(({ signature_path, ...r }) => {
     const essay = essays.get(r.participant_id) ?? null
     return {
       ...r,
+      has_signature: !!signature_path,
       ...person(r.participant_id),
       essay_submitted: !!essay?.essay_text,
       essay,
@@ -213,6 +219,22 @@ export async function loadGiftOverview(supabase: SupabaseClient): Promise<{ dead
   return { deadline, rows }
 }
 
+/** 대시보드 카드 — 센터관리자는 본인 기관(centerId), 슈퍼관리자는 전체 합계(null) */
+export async function loadGiftSummary(supabase: SupabaseClient, centerId: number | null): Promise<GiftSummary> {
+  const { deadline, rows } = await loadGiftOverview(supabase)
+  const picked = centerId === null ? rows : rows.filter(r => r.center_id === centerId)
+  const sum = (k: 'quantity' | 'selected' | 'submitted' | 'delivered') => picked.reduce((n, r) => n + r[k], 0)
+  return {
+    scope: centerId === null ? 'all' : 'center',
+    center_name: centerId === null ? null : centerName(centerId),
+    quantity: sum('quantity'),
+    selected: sum('selected'),
+    submitted: sum('submitted'),
+    delivered: sum('delivered'),
+    deadline,
+  }
+}
+
 export interface GiftExportRow {
   participant_id: string
   center_name: string
@@ -221,13 +243,23 @@ export interface GiftExportRow {
   programs: string[]
   selected_at: string
   delivered_at: string | null
+  receiver_name: string | null
+  signed_at: string | null
+  signed: boolean
   essay: GiftEssay | null
 }
 
 /** 슈퍼관리자 엑셀 — 전체 선정자 (기관 순서 → 선정일 순) */
 export async function loadGiftExport(supabase: SupabaseClient): Promise<GiftExportRow[]> {
-  const recipients = await fetchAll<{ center_id: number; participant_id: string; selected_at: string; delivered_at: string | null }>((a, b) =>
-    supabase.from('gift_recipients').select('center_id, participant_id, selected_at, delivered_at').order('selected_at', { ascending: true }).range(a, b),
+  const recipients = await fetchAll<{
+    center_id: number; participant_id: string; selected_at: string; delivered_at: string | null
+    receiver_name: string | null; signature_path: string | null; signed_at: string | null
+  }>((a, b) =>
+    supabase
+      .from('gift_recipients')
+      .select('center_id, participant_id, selected_at, delivered_at, receiver_name, signature_path, signed_at')
+      .order('selected_at', { ascending: true })
+      .range(a, b),
   )
   const ids = recipients.map(r => r.participant_id)
   const [profiles, essays, stamps] = await Promise.all([
@@ -252,6 +284,9 @@ export async function loadGiftExport(supabase: SupabaseClient): Promise<GiftExpo
         programs: [...new Set(mine.map(s => (s.program_title ?? '').trim()).filter(Boolean))],
         selected_at: r.selected_at,
         delivered_at: r.delivered_at,
+        receiver_name: r.receiver_name,
+        signed_at: r.signed_at,
+        signed: !!r.signature_path,
         essay: essays.get(r.participant_id) ?? null,
       }
     })

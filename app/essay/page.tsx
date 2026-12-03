@@ -10,7 +10,7 @@
  *   · 사진은 카메라·갤러리 둘 다 고를 수 있게 capture 속성을 쓰지 않는다. 올리기 전에 압축.
  *   · 기념품 대상자는 질문 4개 뒤에 '소감 본문'(공백 제외 300자 이상) 단계가 더 있고,
  *     마감(gift_config.essay_deadline 한국시간 23:59:59) 뒤에는 제출·수정이 막힌다.
- *     대상자가 아니면 지금까지와 똑같다.
+ *   · 소감문은 기념품 대상자만 쓸 수 있다. 대상자가 아니면(선정 취소 포함) 안내 + 홈 버튼만 보인다.
  */
 import Link from 'next/link'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -284,8 +284,25 @@ export default function EssayPage() {
     )
   }
 
+  // 소감문은 기념품 대상자만 — 대상자가 아니거나 선정이 취소되면 화면을 닫는다(이미 쓴 글은 지우지 않음)
+  if (!gift?.recipient) {
+    return (
+      <div className="px-4 py-10">
+        <div className="bg-white border border-gray-100 rounded-2xl p-6 text-center shadow-sm">
+          <p className="text-4xl mb-3">📝</p>
+          <p className="text-base font-bold text-gray-900 mb-5 leading-relaxed">
+            기관에서 선정된 청소년만 소감문을 작성할 수 있어요.
+          </p>
+          <Link href="/" className="inline-block bg-blue-600 text-white font-bold px-6 py-3 rounded-xl">
+            홈으로
+          </Link>
+        </div>
+      </div>
+    )
+  }
+
   // 기념품 대상자 — 마감 후에는 제출·수정 불가
-  if (gift?.recipient && gift.closed) {
+  if (gift.closed) {
     return (
       <div className="px-4 py-10">
         <div className="bg-white border border-gray-100 rounded-2xl p-6 text-center shadow-sm">
@@ -379,7 +396,8 @@ export default function EssayPage() {
         <div className="flex items-start gap-2.5 rounded-2xl bg-orange-50 border border-orange-200 p-3.5 text-sm text-orange-900">
           <Gift size={18} className="mt-0.5 flex-shrink-0 text-orange-500" />
           <p className="leading-relaxed">
-            <b>기념품 대상자</b>로 선정되었어요! 소감 본문을 <b>공백 제외 {ESSAY_TEXT_MIN}자 이상</b> 써서{' '}
+            <b>기념품 대상자</b>로 선정되었어요!<br />
+            기관을 고르고 질문에 답한 뒤, &quot;소감 본문&quot;을 <b>공백 제외 {ESSAY_TEXT_MIN}자 이상</b> 써서{' '}
             <b>{formatDeadlineMonthDay(gift.deadline)}</b>까지 제출해 주세요. 마감 전까지는 고칠 수 있어요.
           </p>
         </div>

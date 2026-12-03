@@ -1,15 +1,16 @@
 'use client'
 /**
  * 슈퍼관리자 — 기념품 현황 탭.
- *   기관별 표(배부 수량 / 선정 / 소감문 제출 / 전달 완료 + 합계), 선정이 비어 있는 기관 강조.
- *   배부 수량·소감문 마감일 수정, 기관을 누르면 선정자·소감문 보기, 엑셀 다운로드.
+ *   기관별 표(배부 수량 / 선정 / 소감문 제출 / 수령(서명) + 합계), 선정이 비어 있는 기관 강조.
+ *   배부 수량·소감문 마감일 수정, 기관을 누르면 선정자·소감문·수령 서명 보기, 엑셀 다운로드.
+ *   엑셀에는 수령인 / 서명 일시 / 서명 여부만 넣고 서명 이미지는 넣지 않는다.
  * 서버 라우트: /api/admin/gifts/overview (GET·PATCH), /api/admin/gifts/export (GET) — 둘 다 슈퍼관리자 전용.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ArrowLeft, Download, Loader2, Pencil, RefreshCw } from 'lucide-react'
 import * as XLSX from 'xlsx'
 import { ESSAY_QUESTIONS } from '@/lib/essay'
-import { countEssayChars, dDayLabel, formatDeadline, type GiftEssay, type GiftOverviewRow } from '@/lib/gift'
+import { countEssayChars, dDayLabel, formatDeadline, formatKstDateTime, type GiftEssay, type GiftOverviewRow } from '@/lib/gift'
 import { todayStamp } from '@/lib/csv'
 import { formatDate, formatPhone } from './shared'
 import { GiftCenterPanel } from './GiftTab'
@@ -21,6 +22,9 @@ interface ExportRow {
   programs: string[]
   selected_at: string
   delivered_at: string | null
+  receiver_name: string | null
+  signed_at: string | null
+  signed: boolean
   essay: GiftEssay | null
 }
 
@@ -119,7 +123,7 @@ export default function GiftStatusTab() {
       if (list.length === 0) { alert('아직 선정된 청소년이 없습니다.'); return }
 
       const header = [
-        '기관', '이름', '연락처', '프로그램(회차)', '선정일', '소감문 제출 여부', '글자 수(공백 제외)', '전달 완료', '소감 본문',
+        '기관', '이름', '연락처', '프로그램(회차)', '선정일', '소감문 제출 여부', '글자 수(공백 제외)', '수령(서명)', '수령인', '서명 일시', '서명 여부', '소감 본문',
         '소감문 기관', ...ESSAY_QUESTIONS.map(q => q.title),
       ]
       const body = list.map(r => {
@@ -133,13 +137,16 @@ export default function GiftStatusTab() {
           text ? '제출' : '미제출',
           text ? countEssayChars(text) : '',
           r.delivered_at ? `완료 (${formatDate(r.delivered_at)})` : '',
+          safeCell(r.receiver_name ?? ''),
+          r.signed_at ? formatKstDateTime(r.signed_at) : '',
+          r.signed ? '서명 있음' : '없음',
           safeCell(text),
           r.essay?.center_name ?? '',
           ...ESSAY_QUESTIONS.map(q => safeCell(r.essay?.[q.key] ?? '')),
         ]
       })
       const ws = XLSX.utils.aoa_to_sheet([header, ...body])
-      ws['!cols'] = [14, 8, 14, 24, 11, 10, 10, 16, 60, 14, 30, 30, 30, 30].map(wch => ({ wch }))
+      ws['!cols'] = [14, 8, 14, 24, 11, 10, 10, 16, 10, 17, 10, 60, 14, 30, 30, 30, 30].map(wch => ({ wch }))
       const wb = XLSX.utils.book_new()
       XLSX.utils.book_append_sheet(wb, ws, '기념품 대상자')
       XLSX.writeFile(wb, `BYCT_기념품대상자_${todayStamp()}.xlsx`)
@@ -224,7 +231,7 @@ export default function GiftStatusTab() {
               <th className="font-semibold px-2 py-2.5 whitespace-nowrap">배부 수량</th>
               <th className="font-semibold px-2 py-2.5">선정</th>
               <th className="font-semibold px-2 py-2.5 whitespace-nowrap">소감문 제출</th>
-              <th className="font-semibold px-2 py-2.5 whitespace-nowrap">전달 완료</th>
+              <th className="font-semibold px-2 py-2.5 whitespace-nowrap">수령(서명)</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-50">

@@ -1,5 +1,6 @@
 /**
- * 관리자 — 기관별 기념품 대상자 (조회 / 선정 / 선정 취소 / 전달 완료).
+ * 관리자 — 기관별 기념품 대상자 (조회 / 선정 / 선정 취소).
+ * 전달 완료는 수령 서명과 함께만 저장한다 → /api/admin/gifts/signature
  *
  * 인증: byct_admin_session 쿠키(readAdminSession).
  *   센터관리자: center_id 를 세션에서 강제 — 다른 기관 데이터는 읽기·쓰기 모두 불가.
@@ -54,7 +55,6 @@ export async function GET(req: NextRequest) {
  * POST /api/admin/gifts
  *   { action: 'select',  participant_id, centerId? }
  *   { action: 'cancel',  id }
- *   { action: 'deliver', id, delivered: boolean }
  */
 export async function POST(req: NextRequest) {
   const session = readAdminSession(req)
@@ -99,7 +99,11 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, id: data.id })
     }
 
-    if (body.action === 'cancel' || body.action === 'deliver') {
+    if (body.action === 'deliver') {
+      return fail(400, '전달 완료는 "수령 서명 받기"로 서명과 함께 저장해 주세요.')
+    }
+
+    if (body.action === 'cancel') {
       const id = typeof body.id === 'string' ? body.id : ''
       if (!id) return fail(400, '대상을 찾을 수 없습니다.')
       const { data: rec, error: e1 } = await supabase
@@ -111,34 +115,19 @@ export async function POST(req: NextRequest) {
       if (!rec) return fail(404, '이미 취소되었거나 없는 선정입니다. 새로고침해 주세요.')
       if (!canAccessCenter(session, rec.center_id)) return fail(403, '우리 기관에서 선정한 청소년만 관리할 수 있습니다.')
 
-      if (body.action === 'cancel') {
-        if (rec.delivered_at) {
-          return fail(409, '기념품을 이미 전달한 청소년은 선정을 취소할 수 없어요.')
-        }
-        // 확인과 삭제 사이에 전달 완료가 눌려도 지워지지 않도록 조건을 함께 건다
-        const { data: del, error } = await supabase
-          .from('gift_recipients')
-          .delete()
-          .eq('id', id)
-          .is('delivered_at', null)
-          .select('id')
-        if (error) throw new Error(error.message)
-        if (!del?.length) return fail(409, '기념품을 이미 전달한 청소년은 선정을 취소할 수 없어요.')
-        return NextResponse.json({ ok: true })
+      if (rec.delivered_at) {
+        return fail(409, '수령 서명까지 받은(전달 완료) 청소년은 선정을 취소할 수 없어요.')
       }
-
-      if (typeof body.delivered !== 'boolean') return fail(400, '잘못된 요청입니다.')
-      const patch = body.delivered
-        ? { delivered_at: new Date().toISOString(), delivered_by: await adminName(supabase, session.id) }
-        : { delivered_at: null, delivered_by: null }
-      const { data, error } = await supabase
+      // 확인과 삭제 사이에 서명이 저장돼도 지워지지 않도록 조건을 함께 건다
+      const { data: del, error } = await supabase
         .from('gift_recipients')
-        .update(patch)
+        .delete()
         .eq('id', id)
-        .select('id, delivered_at, delivered_by')
-        .single()
+        .is('delivered_at', null)
+        .select('id')
       if (error) throw new Error(error.message)
-      return NextResponse.json({ ok: true, recipient: data })
+      if (!del?.length) return fail(409, '수령 서명까지 받은(전달 완료) 청소년은 선정을 취소할 수 없어요.')
+      return NextResponse.json({ ok: true })
     }
 
     return fail(400, '알 수 없는 요청입니다.')

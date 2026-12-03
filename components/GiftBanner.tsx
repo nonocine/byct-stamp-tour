@@ -1,7 +1,8 @@
 'use client'
 /**
  * 홈 상단 — 기념품 대상자 배너. 대상자가 아니면 아무것도 그리지 않는다.
- * 상태는 /api/me/gift (세션 쿠키 기준)에서만 받는다.
+ * 상태는 /api/me/gift (세션 쿠키 기준)에서만 받는다 — useMyGift 훅.
+ * 홈의 '소감문 쓰기' 버튼도 같은 훅으로 대상자에게만 보인다.
  */
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
@@ -9,10 +10,13 @@ import { CheckCircle2, ChevronRight, Gift } from 'lucide-react'
 import type { Profile } from '@/components/AuthProvider'
 import { formatDeadlineMonthDay, type MyGiftStatus } from '@/lib/gift'
 
-export default function GiftBanner({ profile }: { profile: Profile }) {
+/** 본인 기념품 대상 상태. 불러오는 중·실패·비로그인이면 null */
+export function useMyGift(profile: Profile | null): MyGiftStatus | null {
   const [gift, setGift] = useState<MyGiftStatus | null>(null)
 
   useEffect(() => {
+    setGift(null)
+    if (!profile) return
     let cancelled = false
     ;(async () => {
       try {
@@ -36,6 +40,10 @@ export default function GiftBanner({ profile }: { profile: Profile }) {
     return () => { cancelled = true }
   }, [profile])
 
+  return gift
+}
+
+export default function GiftBanner({ gift }: { gift: MyGiftStatus | null }) {
   if (!gift?.recipient) return null
 
   if (gift.submitted) {

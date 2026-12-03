@@ -16,6 +16,7 @@ import LinkTab from './tabs/LinkTab'
 import EssayTab from './tabs/EssayTab'
 import GiftTab from './tabs/GiftTab'
 import GiftStatusTab from './tabs/GiftStatusTab'
+import GiftSummaryCard from './tabs/GiftSummaryCard'
 
 type Tab = 'dashboard' | 'stamp' | 'participants' | 'admins' | 'links' | 'reviews' | 'applications' | 'programs' | 'reports' | 'essays' | 'gifts' | 'giftStatus'
 
@@ -110,7 +111,13 @@ export default function AdminPage() {
         ))}
       </div>
 
-      {tab === 'dashboard' && <DashboardTab admin={admin} />}
+      {tab === 'dashboard' && (
+        <>
+          {/* 기념품 카드 — 센터관리자: 우리 기관 → 기념품 대상자 / 슈퍼관리자: 전체 합계 → 기념품 현황 */}
+          <GiftSummaryCard onOpen={() => setTab(admin.role === 'super' ? 'giftStatus' : 'gifts')} />
+          <DashboardTab admin={admin} />
+        </>
+      )}
       {tab === 'applications' && <ApplicationTab admin={admin} onPendingCountChange={setPendingCount} />}
       {tab === 'stamp' && <StampTab admin={admin} />}
       {tab === 'participants' && <ParticipantTab admin={admin} />}

@@ -3,9 +3,12 @@
  *
  * 테이블 (RLS 켜짐, 정책 없음 → 서버 API 에서 service_role 로만 접근):
  *   gift_allocations(center_id, quantity)          기관별 배부 수량
- *   gift_recipients(id, center_id, participant_id, selected_by, selected_at, delivered_at, delivered_by)
+ *   gift_recipients(id, center_id, participant_id, selected_by, selected_at, delivered_at, delivered_by,
+ *                   receiver_name, signature_path, signed_at)
+ *                     DB CHECK: delivered_at 이 있으면 signature_path·receiver_name(빈칸 불가) 필수
  *   gift_config(id=1, essay_deadline date)         소감문 마감일 (한국시간 그날 23:59:59 까지)
  *   essays.essay_text                              소감 본문 — DB CHECK: 공백 제외 300자 이상(또는 NULL)
+ *   storage gift-signatures (비공개, PNG ≤1MB)     수령 서명 '{center_id}/{recipient_id}.png' — 서버만 접근
  */
 
 export const ESSAY_TEXT_MIN = 300
@@ -69,6 +72,14 @@ export function formatDeadlineMonthDay(deadline: string): string {
   return `${m}월 ${d}일`
 }
 
+/** 한국시간 '2026.12.05 14:32' (서명 일시 등) */
+export function formatKstDateTime(iso: string): string {
+  const t = Date.parse(iso)
+  if (Number.isNaN(t)) return ''
+  const v = new Date(t + KST_OFFSET_MS).toISOString()
+  return `${v.slice(0, 10).replace(/-/g, '.')} ${v.slice(11, 16)}`
+}
+
 /** '2026.12.20' */
 export function formatDeadline(deadline: string): string {
   return deadline.replace(/-/g, '.')
@@ -102,6 +113,17 @@ export function friendlyGiftError(err: { message?: string; code?: string } | nul
     return `소감 본문을 공백 제외 ${ESSAY_TEXT_MIN}자 이상 써 주세요.`
   }
   return null
+}
+
+// ── 수령 서명 ───────────────────────────────────────────────────────────────
+
+export const SIGNATURE_BUCKET = 'gift-signatures'
+export const SIGNATURE_MAX_BYTES = 1024 * 1024
+export const RECEIVER_NAME_MAX = 30
+
+/** 버킷 안 서명 파일 경로 */
+export function signaturePath(centerId: number, recipientId: string): string {
+  return `${centerId}/${recipientId}.png`
 }
 
 // ── 화면·API 공용 타입 ─────────────────────────────────────────────────────
@@ -146,6 +168,11 @@ export interface GiftRecipientRow {
   selected_at: string
   delivered_at: string | null
   delivered_by: string | null
+  /** 수령인 이름 (보호자가 받으면 보호자 이름) */
+  receiver_name: string | null
+  signed_at: string | null
+  /** 서명 파일이 있는지 — 이미지는 /api/admin/gifts/signature?id= 의 signed URL 로만 본다 */
+  has_signature: boolean
   essay_submitted: boolean
   essay: GiftEssay | null
 }
@@ -166,5 +193,17 @@ export interface GiftOverviewRow {
   quantity: number
   selected: number
   submitted: number
+  /** 수령(서명) 완료 — delivered_at 이 있으면 DB 제약상 서명도 있다 */
   delivered: number
+}
+
+/** 관리자 대시보드 기념품 카드 (센터관리자: 본인 기관 / 슈퍼관리자: 전체 합계) */
+export interface GiftSummary {
+  scope: 'center' | 'all'
+  center_name: string | null
+  quantity: number
+  selected: number
+  submitted: number
+  delivered: number
+  deadline: string
 }

@@ -5,9 +5,10 @@
  * 기관은 본인이 스탬프를 받은 기관만 고를 수 있다 (서버에서 다시 확인).
  * 사진은 브라우저에서 압축한 JPEG 을 받아 service_role 로 essay-photos 버킷에 올린다.
  *
- * 기념품 대상자(gift_recipients)는 소감 본문(essay_text, 공백 제외 300자 이상)이 필수이고,
+ * 저장(POST)은 기념품 대상자(gift_recipients)만 — 대상자가 아니면(선정 취소 포함) 403.
+ * 소감 본문(essay_text, 공백 제외 300자 이상)이 필수이고,
  * gift_config.essay_deadline 한국시간 23:59:59 가 지나면 제출·수정이 막힌다.
- * 대상자가 아닌 참가자는 기존처럼 마감 없이 쓸 수 있다(본문은 선택, 쓰면 300자 이상).
+ * GET 은 화면이 대상 여부(gift)를 알아야 하므로 누구나 본인 것을 조회할 수 있다.
  */
 import { NextResponse, type NextRequest } from 'next/server'
 import { randomUUID } from 'crypto'
@@ -113,13 +114,13 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // 기념품 대상자: 마감 확인 + 본문 필수. 아니면 본문은 선택(쓰면 같은 기준으로 검사).
+    // 소감문은 기념품 대상자만 (선정 취소된 참가자도 거절 — 이미 쓴 글은 그대로 둔다).
+    // 대상자: 마감 확인 + 본문 필수.
     const gift = await loadMyGiftStatus(supabase, session.participantId)
-    if (gift.recipient && gift.closed) return fail(403, '소감문 제출 기간이 끝났어요.')
-    if (gift.recipient || essayText) {
-      const textProblem = essayTextProblem(essayText)
-      if (textProblem) return fail(400, textProblem)
-    }
+    if (!gift.recipient) return fail(403, '기관에서 선정된 청소년만 소감문을 작성할 수 있어요.')
+    if (gift.closed) return fail(403, '소감문 제출 기간이 끝났어요.')
+    const textProblem = essayTextProblem(essayText)
+    if (textProblem) return fail(400, textProblem)
 
     const centerId = Number(form.get('center_id'))
     const centers = await stampedCenters(supabase, session.participantId)

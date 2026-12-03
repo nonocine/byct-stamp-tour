@@ -1,12 +1,12 @@
 'use client'
 /**
  * 관리자 — 기념품 대상자 탭.
- *   센터관리자: 본인 기관만 (서버가 강제). 참가 청소년 중 배부 수량만큼 선정 → 연락 → 전달 완료 체크.
+ *   센터관리자: 본인 기관만 (서버가 강제). 참가 청소년 중 배부 수량만큼 선정 → 연락 → 수령 서명(전달 완료).
  *   슈퍼관리자: 기관을 골라 같은 화면을 본다. '기념품 현황' 탭에서 기관을 누르면 이 패널이 열린다.
- * 데이터는 모두 /api/admin/gifts 로만 읽고 쓴다 (gift_* 테이블은 RLS 로 브라우저 접근 불가).
+ * 데이터는 모두 /api/admin/gifts(·/signature) 로만 읽고 쓴다 (gift_* 테이블·서명 버킷은 브라우저 접근 불가).
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { CheckCircle2, ChevronDown, ChevronUp, Gift, Phone, RefreshCw, Search } from 'lucide-react'
+import { CheckCircle2, ChevronDown, ChevronUp, Gift, PenLine, Phone, RefreshCw, Search } from 'lucide-react'
 import type { AdminUser } from '@/components/AdminProvider'
 import { ORGANIZATIONS } from '@/lib/data'
 import { ESSAY_QUESTIONS } from '@/lib/essay'
@@ -15,10 +15,12 @@ import {
   countEssayChars,
   dDayLabel,
   formatDeadline,
+  formatKstDateTime,
   type GiftCenterData,
   type GiftRecipientRow,
 } from '@/lib/gift'
 import { formatDate, formatPhone } from './shared'
+import { SignatureModal, SignatureViewButton } from './GiftSignature'
 
 export default function GiftTab({ admin }: { admin: AdminUser }) {
   const isSuper = admin.role === 'super'
@@ -57,6 +59,7 @@ export function GiftCenterPanel({ centerId }: { centerId: number }) {
   const [busy, setBusy] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [openId, setOpenId] = useState<string | null>(null)
+  const [signing, setSigning] = useState<GiftRecipientRow | null>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -108,6 +111,23 @@ export function GiftCenterPanel({ centerId }: { centerId: number }) {
     call(`cancel:${r.id}`, { action: 'cancel', id: r.id })
   }
 
+  /** 전달 완료 해제 — 수령인·서명 일시·서명 파일까지 지운다 */
+  async function undeliver(r: GiftRecipientRow) {
+    if (!confirm(`${r.name} 님의 전달 완료를 해제할까요?
+수령인 이름과 서명이 함께 삭제되고 되돌릴 수 없어요.`)) return
+    setBusy(`undeliver:${r.id}`)
+    try {
+      const res = await fetch(`/api/admin/gifts/signature?id=${encodeURIComponent(r.id)}`, { method: 'DELETE' })
+      const payload = await res.json().catch(() => null)
+      if (!res.ok) alert(payload?.error ?? '해제하지 못했습니다.')
+    } catch {
+      alert('네트워크 오류가 발생했습니다.')
+    } finally {
+      setBusy(null)
+      await load()
+    }
+  }
+
   const stats = useMemo(() => {
     const rs = data?.recipients ?? []
     return {
@@ -157,7 +177,7 @@ export function GiftCenterPanel({ centerId }: { centerId: number }) {
             ['배부 수량', `${data.quantity}개`],
             ['선정', `${stats.selected}명`],
             ['소감문 제출', `${stats.submitted}명`],
-            ['전달 완료', `${stats.delivered}명`],
+            ['수령(서명)', `${stats.delivered}명`],
           ] as const).map(([label, value]) => (
             <div key={label} className="bg-gray-50 rounded-xl py-2.5">
               <p className="text-[11px] text-gray-500">{label}</p>
@@ -208,24 +228,37 @@ export function GiftCenterPanel({ centerId }: { centerId: number }) {
                         {r.selected_by ? ` (${r.selected_by})` : ''}
                       </p>
                     </div>
-                    <label className={`flex items-center gap-1.5 text-sm font-semibold whitespace-nowrap px-2.5 py-1.5 rounded-lg ${delivered ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-50 text-gray-600'}`}>
-                      <input
-                        type="checkbox"
-                        checked={delivered}
+                    {delivered ? (
+                      <span className="flex items-center gap-1 text-sm font-bold whitespace-nowrap px-2.5 py-1.5 rounded-lg bg-emerald-50 text-emerald-700">
+                        <CheckCircle2 size={14} /> 전달 완료
+                      </span>
+                    ) : (
+                      <button
+                        onClick={() => setSigning(r)}
                         disabled={busy !== null}
-                        onChange={e => {
-                          const next = e.target.checked
-                          if (!next && !confirm(`${r.name} 님의 전달 완료 표시를 해제할까요?`)) return
-                          call(`deliver:${r.id}`, { action: 'deliver', id: r.id, delivered: next })
-                        }}
-                      />
-                      전달 완료
-                    </label>
+                        className="flex items-center gap-1 text-sm font-bold whitespace-nowrap px-3 py-2 rounded-lg bg-orange-500 text-white disabled:opacity-50"
+                      >
+                        <PenLine size={14} /> 수령 서명 받기
+                      </button>
+                    )}
                   </div>
                   {delivered && (
-                    <p className="text-xs text-emerald-700 flex items-center gap-1">
-                      <CheckCircle2 size={12} /> {formatDate(r.delivered_at!)} 전달{r.delivered_by ? ` (${r.delivered_by})` : ''}
-                    </p>
+                    <div className="rounded-xl bg-emerald-50/60 border border-emerald-100 px-3 py-2 space-y-1.5">
+                      <p className="text-xs text-emerald-800">
+                        수령인 <b>{r.receiver_name}</b> · 서명 {r.signed_at ? formatKstDateTime(r.signed_at) : '-'}
+                        {r.delivered_by ? ` · 확인 ${r.delivered_by}` : ''}
+                      </p>
+                      <div className="flex items-center gap-2">
+                        {r.has_signature && <SignatureViewButton recipientId={r.id} />}
+                        <button
+                          onClick={() => undeliver(r)}
+                          disabled={busy !== null}
+                          className="text-xs font-semibold text-gray-600 bg-white border border-gray-200 px-2.5 py-1.5 rounded-lg disabled:opacity-50"
+                        >
+                          {busy === `undeliver:${r.id}` ? '해제 중...' : '전달 완료 해제'}
+                        </button>
+                      </div>
+                    </div>
                   )}
                   <div className="flex gap-2">
                     <button
@@ -238,7 +271,7 @@ export function GiftCenterPanel({ centerId }: { centerId: number }) {
                     <button
                       onClick={() => cancel(r)}
                       disabled={delivered || busy !== null}
-                      title={delivered ? '전달 완료된 청소년은 선정을 취소할 수 없습니다' : undefined}
+                      title={delivered ? '수령 서명까지 받은(전달 완료) 청소년은 선정을 취소할 수 없습니다' : undefined}
                       className="px-4 py-2 rounded-xl text-sm font-semibold bg-gray-100 text-gray-700 disabled:opacity-40"
                     >
                       선정 취소
@@ -251,6 +284,15 @@ export function GiftCenterPanel({ centerId }: { centerId: number }) {
           })}
         </ul>
       </section>
+
+      {signing && (
+        <SignatureModal
+          recipientId={signing.id}
+          childName={signing.name}
+          onClose={() => setSigning(null)}
+          onSaved={() => { setSigning(null); load() }}
+        />
+      )}
 
       {/* 참가 청소년 */}
       <section className="space-y-2">

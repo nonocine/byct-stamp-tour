@@ -10,11 +10,13 @@ const PREVIEW_COUNT = 8
 import OrgIcon from '@/components/OrgIcon'
 import { useAuth } from '@/components/AuthProvider'
 import PushNotificationButton from '@/components/PushNotificationButton'
-import GiftBanner from '@/components/GiftBanner'
+import GiftBanner, { useMyGift } from '@/components/GiftBanner'
 
 export default function HomePage() {
   const { profile, loading } = useAuth()
   const [stampCount, setStampCount] = useState(0)
+  // 소감문은 기념품 대상자만 — 배너와 '소감문 쓰기' 버튼 모두 이 상태로 판단
+  const gift = useMyGift(loading ? null : profile)
 
   useEffect(() => {
     if (!profile) { setStampCount(0); return }
@@ -38,7 +40,7 @@ export default function HomePage() {
   return (
     <div className="px-4 py-5 space-y-5">
       {/* 기념품 대상자 배너 (대상자에게만 보임) */}
-      {!loading && profile && <GiftBanner profile={profile} />}
+      {!loading && profile && <GiftBanner gift={gift} />}
 
       {/* 히어로 배너 */}
       <div className="relative overflow-hidden rounded-3xl text-white" style={{ backgroundColor: '#1a3a8c' }}>
@@ -167,26 +169,15 @@ export default function HomePage() {
               내 스탬프 보기
             </Link>
 
-            {/* 소감문 — 스탬프 1개 이상부터 */}
-            {stampCount > 0 ? (
+            {/* 소감문 — 기념품 대상자에게만 (마감 후에는 숨김) */}
+            {gift?.recipient && !gift.closed && (
               <Link
                 href="/essay"
                 className="mt-2 flex items-center justify-center gap-2 w-full py-3 bg-indigo-600 text-white font-bold text-sm rounded-xl hover:bg-indigo-700 transition-colors"
               >
                 <PenLine size={15} />
-                소감문 쓰기
+                {gift.submitted ? '내 소감문 고치기' : '소감문 쓰기'}
               </Link>
-            ) : (
-              <div className="mt-2">
-                <button
-                  disabled
-                  className="flex items-center justify-center gap-2 w-full py-3 bg-gray-100 text-gray-400 font-bold text-sm rounded-xl cursor-not-allowed"
-                >
-                  <PenLine size={15} />
-                  소감문 쓰기
-                </button>
-                <p className="mt-1 text-center text-xs text-gray-400">스탬프를 1개 받으면 소감문을 쓸 수 있어요</p>
-              </div>
             )}
 
             {/* 알림 구독 */}
