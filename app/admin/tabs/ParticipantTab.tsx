@@ -8,6 +8,8 @@ import { supabase } from '@/lib/supabase'
 import { ORGANIZATIONS, TOTAL_CENTERS } from '@/lib/data'
 import { deleteParticipantsCascade, fetchAllParticipantIds } from '@/lib/participants'
 import { exportParticipantsExcel } from '@/lib/exportParticipants'
+import { fetchProgramsByOrg } from '@/lib/programs'
+import type { Program } from '@/lib/types'
 import OrgIcon from '@/components/OrgIcon'
 import type { AdminUser } from '@/components/AdminProvider'
 import {
@@ -43,6 +45,9 @@ export default function ParticipantTab({ admin }: Props) {
   const [pStamps, setPStamps] = useState<StampRecordRow[]>([])
   const [pStampsLoading, setPStampsLoading] = useState(false)
   const [exporting, setExporting] = useState(false)
+  const [exportPrograms, setExportPrograms] = useState<Program[]>([])
+  const [exportProgramId, setExportProgramId] = useState('')
+  const exportCenterId = admin.role === 'center' ? admin.center_id : pCenterId
 
   // ── 참가자 일괄/선택 삭제 (슈퍼관리자 전용) ──────────────────────────
   const [selectedPIds, setSelectedPIds] = useState<Set<string>>(new Set())
@@ -170,6 +175,27 @@ export default function ParticipantTab({ admin }: Props) {
     setPSearch('')
     loadParticipants(0, '', pCenterId)
   }, [pCenterId, loadParticipants])
+
+  // 엑셀 차수 선택지 — 기관이 바뀌면 선택을 "전체"로 되돌리고 다시 조회
+  useEffect(() => {
+    setExportPrograms([])
+    setExportProgramId('')
+    if (exportCenterId === null || exportCenterId === undefined) return
+    let cancelled = false
+    fetchProgramsByOrg(exportCenterId).then(programs => {
+      if (!cancelled) setExportPrograms(programs)
+    })
+    return () => { cancelled = true }
+  }, [exportCenterId])
+
+  // "프로그램명 (날짜)". 같은 날 같은 이름이 있으면 시간을 덧붙여 구분한다.
+  function exportProgramLabel(program: Program) {
+    const label = `${program.title} (${program.date})`
+    const duplicated = exportPrograms.some(
+      p => p.id !== program.id && p.title === program.title && p.date === program.date,
+    )
+    return duplicated && program.time ? `${label} ${program.time}` : label
+  }
 
   async function loadParticipantStamps(participantId: string) {
     setPStampsLoading(true)
@@ -306,8 +332,7 @@ export default function ParticipantTab({ admin }: Props) {
   async function handleExportExcel() {
     setExporting(true)
     try {
-      const centerId = admin.role === 'center' ? admin.center_id : pCenterId
-      await exportParticipantsExcel(centerId)
+      await exportParticipantsExcel(exportCenterId, exportProgramId || null)
     } catch (e: any) {
       alert('다운로드 실패: ' + (e.message ?? ''))
     } finally {
@@ -372,11 +397,26 @@ export default function ParticipantTab({ admin }: Props) {
         )}
       </div>
 
-      <div className="flex justify-end">
+      <div className="flex justify-end items-center gap-2">
+        {exportCenterId !== null && exportCenterId !== undefined && (
+          <select
+            value={exportProgramId}
+            onChange={e => setExportProgramId(e.target.value)}
+            disabled={exporting}
+            aria-label="프로그램(차수) 선택"
+            title="프로그램(차수) 선택"
+            className="min-w-0 max-w-xs px-3 py-2 rounded-xl border border-gray-200 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-gray-800 disabled:opacity-50"
+          >
+            <option value="">프로그램(차수) 선택: 전체</option>
+            {exportPrograms.map(p => (
+              <option key={p.id} value={p.id}>{exportProgramLabel(p)}</option>
+            ))}
+          </select>
+        )}
         <button
           onClick={handleExportExcel}
           disabled={exporting}
-          className="flex items-center gap-1.5 bg-green-600 text-white text-xs font-semibold px-3 py-2 rounded-xl hover:bg-green-700 active:scale-95 transition-all disabled:opacity-50"
+          className="flex-shrink-0 flex items-center gap-1.5 bg-green-600 text-white text-xs font-semibold px-3 py-2 rounded-xl hover:bg-green-700 active:scale-95 transition-all disabled:opacity-50"
         >
           {exporting ? <RefreshCw size={13} className="animate-spin" /> : <Download size={13} />}
           {exporting ? '다운로드 중...' : '엑셀 다운로드'}
