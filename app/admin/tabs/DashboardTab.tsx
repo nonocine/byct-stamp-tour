@@ -213,10 +213,11 @@ export default function DashboardTab({ admin }: Props) {
           phoneSuffix: (v.phone || '').slice(-4),
           count: v.centers.size,
         }))
-        .sort((a, b) => b.count - a.count)
-        .slice(0, 10)
+        .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'ko'))
 
-      setRanking(rows)
+      // 2개 이상 기관 참여자는 전원 표시, 그보다 적으면 상위 10명까지 채움
+      const multi = rows.filter(r => r.count >= 2)
+      setRanking(multi.length >= 10 ? multi : rows.slice(0, 10))
     } finally {
       setRankLoading(false)
     }
