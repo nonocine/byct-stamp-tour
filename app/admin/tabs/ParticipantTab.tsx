@@ -115,7 +115,23 @@ export default function ParticipantTab({ admin }: Props) {
       }
 
       let filterIds: string[] | null = null
-      if (effectiveCenterId !== null) {
+      if (effectiveCenterId !== null && exportProgramId) {
+        // 차수 선택 시: 그 차수 스탬프를 받은 참가자 + 그 차수에 승인된 신청자(아직 스탬프 전)
+        const [{ data: stampRows }, { data: appRows }] = await Promise.all([
+          supabase.from('stamp_records').select('participant_id')
+            .eq('center_id', effectiveCenterId).eq('program_id', exportProgramId),
+          supabase.from('applications').select('participant_id')
+            .eq('center_id', effectiveCenterId).eq('program_id', exportProgramId).eq('status', 'approved'),
+        ])
+        filterIds = Array.from(new Set(
+          [...(stampRows ?? []), ...(appRows ?? [])].map((r: any) => r.participant_id).filter(Boolean)
+        ))
+        if (filterIds.length === 0) {
+          setPList([])
+          setPTotal(0)
+          return
+        }
+      } else if (effectiveCenterId !== null) {
         const { data: pidRows } = await supabase
           .from('stamp_records')
           .select('participant_id')
@@ -167,9 +183,9 @@ export default function ParticipantTab({ admin }: Props) {
     } finally {
       setPLoading(false)
     }
-  }, [admin])
+  }, [admin, exportProgramId])
 
-  // 진입 시 1회 + centerId 변경 시 자동 fetch
+  // 진입 시 1회 + centerId·차수 변경 시 자동 fetch
   useEffect(() => {
     setPPage(0)
     setPSearch('')
@@ -407,7 +423,7 @@ export default function ParticipantTab({ admin }: Props) {
             title="프로그램(차수) 선택"
             className="min-w-0 max-w-xs px-3 py-2 rounded-xl border border-gray-200 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-gray-800 disabled:opacity-50"
           >
-            <option value="">프로그램(차수) 선택: 전체</option>
+            <option value="">프로그램(차수): 전체</option>
             {exportPrograms.map(p => (
               <option key={p.id} value={p.id}>{exportProgramLabel(p)}</option>
             ))}
@@ -446,9 +462,13 @@ export default function ParticipantTab({ admin }: Props) {
           <h2 className="text-sm font-bold text-gray-700 flex items-center gap-2 min-w-0">
             <Users size={15} className="flex-shrink-0" />
             <span className="truncate">
-              {pCenterId === null
+              {(exportCenterId === null || exportCenterId === undefined)
                 ? '전체 참가자'
-                : `${ORGANIZATIONS.find(o => o.id === pCenterId)?.name ?? ''} 참가자`}
+                : `${ORGANIZATIONS.find(o => o.id === (exportCenterId ?? pCenterId))?.name ?? ''} 참가자${
+                    exportProgramId
+                      ? ` · ${(() => { const pg = exportPrograms.find(x => x.id === exportProgramId); return pg ? exportProgramLabel(pg) : '' })()}`
+                      : ''
+                  }`}
             </span>
             {!pLoading && <span className="text-xs text-gray-400 font-normal flex-shrink-0">전체 {pTotal}명</span>}
           </h2>
