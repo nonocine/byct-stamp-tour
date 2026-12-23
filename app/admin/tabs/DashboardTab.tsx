@@ -113,6 +113,7 @@ export default function DashboardTab({ admin }: Props) {
           participantOrgs[r.participant_id].add(r.center_id)
         })
         const completions = Object.values(participantOrgs).filter(s => s.size >= TOTAL_CENTERS).length
+        const participants = Object.keys(participantOrgs).length
 
         const countMap: Record<number, number> = {}
         allStamps.forEach(s => { countMap[s.center_id] = (countMap[s.center_id] ?? 0) + 1 })
@@ -123,13 +124,13 @@ export default function DashboardTab({ admin }: Props) {
           count: countMap[org.id] ?? 0,
         })).sort((a, b) => b.count - a.count)
 
-        setStats({ totalProfiles, totalStamps, completions, centerBreakdown })
+        setStats({ totalProfiles, participants, totalStamps, completions, centerBreakdown })
         return
       }
 
       // ── 기관관리자: 본인 기관 스탬프를 받은 참가자만 ───────────────
       if (!admin.center_id) {
-        setStats({ totalProfiles: 0, totalStamps: 0, completions: 0, centerBreakdown: [] })
+        setStats({ totalProfiles: 0, participants: 0, totalStamps: 0, completions: 0, centerBreakdown: [] })
         return
       }
 
@@ -163,7 +164,7 @@ export default function DashboardTab({ admin }: Props) {
         ? [{ center_id: myOrg.id, center_name: myOrg.name, count: totalStamps }]
         : []
 
-      setStats({ totalProfiles, totalStamps, completions, centerBreakdown })
+      setStats({ totalProfiles, participants: myPids.length, totalStamps, completions, centerBreakdown })
     } finally {
       setStatsLoading(false)
     }
@@ -308,13 +309,17 @@ export default function DashboardTab({ admin }: Props) {
           <div className="grid grid-cols-2 gap-3">
             <div className="bg-blue-600 rounded-2xl p-4 text-white">
               <Users size={20} className="mb-2 opacity-80" />
-              <p className="text-3xl font-black">{stats.totalProfiles}</p>
-              <p className="text-sm text-blue-200 mt-0.5">총 참가자</p>
+              <p className="text-3xl font-black">{stats.participants}</p>
+              <p className="text-sm text-blue-200 mt-0.5">실제 참가자</p>
+              {admin.role === 'super' && (
+                <p className="text-xs text-blue-200/80 mt-0.5">가입자 {stats.totalProfiles}명</p>
+              )}
             </div>
             <div className="bg-indigo-600 rounded-2xl p-4 text-white">
               <Stamp size={20} className="mb-2 opacity-80" />
               <p className="text-3xl font-black">{stats.totalStamps}</p>
               <p className="text-sm text-indigo-200 mt-0.5">총 스탬프</p>
+              <p className="text-xs text-indigo-200/80 mt-0.5">연인원</p>
             </div>
             <div className="bg-green-600 rounded-2xl p-4 text-white col-span-2">
               <TrendingUp size={20} className="mb-2 opacity-80" />

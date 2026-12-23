@@ -36,7 +36,7 @@ export default function GiftSummaryCard({ onOpen }: { onOpen: () => void }) {
         `선정 ${s.selected}명`,
         `소감문 제출 ${s.submitted}명`,
         `수령 ${s.delivered}명`,
-        `마감 ${dDayLabel(s.deadline)}`,
+        dDayLabel(s.deadline) === '마감' ? '마감 종료' : `마감 ${dDayLabel(s.deadline)}`,
       ]
     : []
 

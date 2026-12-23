@@ -39,6 +39,8 @@ export function formatDate(iso: string) {
 
 export interface StatsData {
   totalProfiles: number
+  /** 스탬프를 1개 이상 받은 실제 참가자 수 (participant_id 중복 제거) */
+  participants: number
   totalStamps: number
   completions: number
   centerBreakdown: { center_id: number; center_name: string; count: number }[]
