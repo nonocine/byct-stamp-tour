@@ -1,7 +1,7 @@
 'use client'
 import { useCallback, useEffect, useState } from 'react'
 import { Stamp, RefreshCw, Trash2 } from 'lucide-react'
-import { supabase } from '@/lib/supabase'
+import { adminApi } from '@/lib/apiClient'
 import { ORGANIZATIONS } from '@/lib/data'
 import OrgIcon from '@/components/OrgIcon'
 import { fetchProgramsByOrg } from '@/lib/programs'
@@ -44,36 +44,18 @@ export default function ApplicationTab({ admin, onPendingCountChange }: Props) {
         return
       }
 
-      let q = supabase
-        .from('applications')
-        .select('id, participant_id, participant_name, participant_phone, center_id, center_name, status, applied_at, program_id, program_title')
-        .order('applied_at', { ascending: true })
-      if (statusFilter !== 'all') q = q.eq('status', statusFilter)
-      if (effectiveCenterId !== null) q = q.eq('center_id', effectiveCenterId)
-
-      const { data } = await q
-      const apps = (data ?? []) as ApplicationRow[]
+      const q = new URLSearchParams({ status: statusFilter })
+      if (effectiveCenterId !== null) q.set('centerId', String(effectiveCenterId))
+      const { applications: apps, stamped } = await adminApi<{
+        applications: ApplicationRow[]
+        stamped: { participant_id: string; center_id: number }[]
+      }>(`/api/admin/applications?${q}`)
       setApplications(apps)
-
-      // 스탬프 발급 여부 fetch — 같은 (participant, center) 조합이 stamp_records 에 있는지
-      if (apps.length === 0) {
-        setStampedKeys(new Set())
-        return
-      }
-      const pids = Array.from(new Set(apps.map(a => a.participant_id)))
-      const cids = Array.from(new Set(apps.map(a => a.center_id)))
-      const wanted = new Set(apps.map(a => stampKey(a.participant_id, a.center_id)))
-      const { data: stampRows } = await supabase
-        .from('stamp_records')
-        .select('participant_id, center_id')
-        .in('participant_id', pids)
-        .in('center_id', cids)
-      const next = new Set<string>()
-      ;(stampRows ?? []).forEach((r: any) => {
-        const k = stampKey(r.participant_id, r.center_id)
-        if (wanted.has(k)) next.add(k)
-      })
-      setStampedKeys(next)
+      setStampedKeys(new Set(stamped.map(r => stampKey(r.participant_id, r.center_id))))
+    } catch (e) {
+      console.warn('[신청 목록] 불러오기 실패:', e)
+      setApplications([])
+      setStampedKeys(new Set())
     } finally {
       setApplicationsLoading(false)
     }
@@ -81,15 +63,8 @@ export default function ApplicationTab({ admin, onPendingCountChange }: Props) {
 
   const loadPendingCount = useCallback(async () => {
     try {
-      let q = supabase
-        .from('applications')
-        .select('id', { count: 'exact', head: true })
-        .eq('status', 'pending')
-      if (admin.role === 'center') {
-        if (!admin.center_id) { onPendingCountChange?.(0); return }
-        q = q.eq('center_id', admin.center_id)
-      }
-      const { count } = await q
+      if (admin.role === 'center' && !admin.center_id) { onPendingCountChange?.(0); return }
+      const { count } = await adminApi('/api/admin/applications?view=count')
       onPendingCountChange?.(count ?? 0)
     } catch {
       // 카운트 실패는 조용히 무시
@@ -111,11 +86,10 @@ export default function ApplicationTab({ admin, onPendingCountChange }: Props) {
 
     setProcessingAppId(app.id)
     try {
-      const { error: updErr } = await supabase
-        .from('applications')
-        .update({ status: newStatus })
-        .eq('id', app.id)
-      if (updErr) throw updErr
+      await adminApi('/api/admin/applications', {
+        method: 'PATCH',
+        body: JSON.stringify({ id: app.id, status: newStatus }),
+      })
 
       const pushMessages: Record<typeof newStatus, string> = {
         approved: `✅ ${app.center_name} 신청이 승인되었습니다`,
@@ -179,33 +153,17 @@ export default function ApplicationTab({ admin, onPendingCountChange }: Props) {
     setProcessingAppId(app.id)
     try {
       assertStampProgram(stampProgram)
-      // 1) 이미 스탬프가 있는지 확인 (1기관 1스탬프 원칙)
-      const { data: existing } = await supabase
-        .from('stamp_records')
-        .select('id')
-        .eq('participant_id', app.participant_id)
-        .eq('center_id', app.center_id)
-        .maybeSingle()
-
-      if (!existing) {
-        const { error: stampErr } = await supabase.from('stamp_records').insert({
-          participant_id: app.participant_id,
-          participant_name: app.participant_name,
-          participant_phone: app.participant_phone,
-          center_id: app.center_id,
-          center_name: app.center_name,
+      // 이미 발급된 스탬프가 있으면 서버가 그대로 두고 신청만 승인 상태로 맞춘다 (1기관 1스탬프 원칙)
+      await adminApi('/api/admin/stamps', {
+        method: 'POST',
+        body: JSON.stringify({
+          participantId: app.participant_id,
+          centerId: app.center_id,
           program_id: stampProgram.program_id,
           program_title: stampProgram.program_title,
-          approved_by: admin.name,
-        })
-        if (stampErr) throw stampErr
-      }
-
-      const { error: updErr } = await supabase
-        .from('applications')
-        .update({ status: 'approved' })
-        .eq('id', app.id)
-      if (updErr) throw updErr
+          applicationId: app.id,
+        }),
+      })
 
       fetch('/api/send-push', {
         method: 'POST',
@@ -252,21 +210,15 @@ export default function ApplicationTab({ admin, onPendingCountChange }: Props) {
 
     setProcessingAppId(app.id)
     try {
-      // 1) stamp_records 삭제
-      const { error: delErr } = await supabase
-        .from('stamp_records')
-        .delete()
-        .eq('participant_id', app.participant_id)
-        .eq('center_id', app.center_id)
-      if (delErr) throw delErr
+      // 1) 스탬프 삭제 + 신청을 approved 로 복구 (취소 후 재발급 가능)
+      const q = new URLSearchParams({
+        participantId: app.participant_id,
+        centerId: String(app.center_id),
+        application: 'approve',
+      })
+      await adminApi(`/api/admin/stamps?${q}`, { method: 'DELETE' })
 
-      // 2) applications.status 를 approved 로 복구 (취소 후 재발급 가능)
-      await supabase
-        .from('applications')
-        .update({ status: 'approved' })
-        .eq('id', app.id)
-
-      // 3) 참가자에게 푸시 발송 (fire-and-forget)
+      // 2) 참가자에게 푸시 발송 (fire-and-forget)
       fetch('/api/send-push', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -279,7 +231,7 @@ export default function ApplicationTab({ admin, onPendingCountChange }: Props) {
         }),
       }).catch((err) => console.warn('[push] 발송 실패:', err))
 
-      // 4) 로컬 상태 갱신
+      // 3) 로컬 상태 갱신
       setStampedKeys(prev => {
         const next = new Set(prev)
         next.delete(stampKey(app.participant_id, app.center_id))

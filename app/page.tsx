@@ -2,7 +2,7 @@
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
 import { MapPin, Calendar, Award, ChevronRight, Stamp, Info, PenLine } from 'lucide-react'
-import { supabase } from '@/lib/supabase'
+import { meApi } from '@/lib/apiClient'
 import { ORGANIZATIONS, TOTAL_CENTERS } from '@/lib/data'
 
 // 홈 화면 '참여 기관' 미리보기에 보여줄 기관 수
@@ -20,15 +20,14 @@ export default function HomePage() {
 
   useEffect(() => {
     if (!profile) { setStampCount(0); return }
-    supabase
-      .from('stamp_records')
-      .select('center_id', { count: 'exact', head: false })
-      .eq('participant_phone', profile.phone)
-      .then(({ data }) => {
+    let cancelled = false
+    meApi<{ stamps: { center_id: number }[] }>('/api/me/stamps')
+      .then(({ stamps }) => {
         // 기관 중복 제거 후 카운트
-        const uniqueOrgs = new Set((data ?? []).map((r: any) => r.center_id))
-        setStampCount(uniqueOrgs.size)
+        if (!cancelled) setStampCount(new Set(stamps.map(s => s.center_id)).size)
       })
+      .catch(e => console.warn('[홈] 스탬프 불러오기 실패:', e))
+    return () => { cancelled = true }
   }, [profile])
 
   const progress = Math.round((stampCount / TOTAL_CENTERS) * 100)

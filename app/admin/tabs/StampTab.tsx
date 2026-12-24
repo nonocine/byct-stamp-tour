@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import {
   Phone, Search, RefreshCw, XCircle, CheckCircle, UserCheck, Stamp, Trash2, Clock, ExternalLink,
 } from 'lucide-react'
-import { supabase } from '@/lib/supabase'
+import { adminApi } from '@/lib/apiClient'
 import { ORGANIZATIONS } from '@/lib/data'
 import { fetchProgramsByOrg } from '@/lib/programs'
 import type { Program } from '@/lib/types'
@@ -117,13 +117,21 @@ export default function StampTab({ admin }: Props) {
     return sameTitle && p.date ? `${p.title} (${p.date})` : p.title
   }
 
+  async function fetchStamp(profileId: string, orgId: number) {
+    const q = new URLSearchParams({ participantId: profileId, centerId: String(orgId) })
+    const { stamps } = await adminApi<{
+      stamps: { id: string; stamped_at: string; program_title: string | null }[]
+    }>(`/api/admin/stamps?${q}`)
+    return stamps[0] ?? null
+  }
+
+  async function fetchProfileByPhone(phone: string): Promise<ProfileResult | null> {
+    const { participant } = await adminApi(`/api/admin/participants?phone=${encodeURIComponent(phone)}`)
+    return participant
+  }
+
   async function checkDuplicate(profileId: string, orgId: number) {
-    const { data } = await supabase
-      .from('stamp_records')
-      .select('id, stamped_at, program_title')
-      .eq('participant_id', profileId)
-      .eq('center_id', orgId)
-      .maybeSingle()
+    const data = await fetchStamp(profileId, orgId)
     setAlreadyStamped(!!data)
     setExistingStampId(data?.id ?? null)
     setExistingStampDate(data?.stamped_at ?? null)
@@ -178,12 +186,7 @@ export default function StampTab({ admin }: Props) {
     resetStampStatus()
     try {
       const raw = searchPhone.replace(/\D/g, '')
-      const { data: profile, error } = await supabase
-        .from('profiles')
-        .select('id, name, phone, birthdate')
-        .eq('phone', raw)
-        .maybeSingle()
-      if (error) throw error
+      const profile = await fetchProfileByPhone(raw)
       if (!profile) { setSearchError('해당 전화번호로 등록된 참여자가 없습니다'); return }
       setFoundProfile(profile)
       const orgId = admin.role === 'center' ? admin.center_id : selectedOrgId
@@ -232,17 +235,15 @@ export default function StampTab({ admin }: Props) {
     setSearchError('')
     try {
       assertStampProgram(selectedStampProgram)
-      const { data: inserted, error } = await supabase.from('stamp_records').insert({
-        participant_id: foundProfile.id,
-        participant_name: foundProfile.name,
-        participant_phone: foundProfile.phone,
-        center_id: selectedOrgId,
-        center_name: org.name,
-        program_title: selectedStampProgram.program_title,
-        program_id: selectedStampProgram.program_id,
-        approved_by: admin.name,
-      }).select('id, stamped_at').single()
-      if (error) throw error
+      const { stamp: inserted } = await adminApi('/api/admin/stamps', {
+        method: 'POST',
+        body: JSON.stringify({
+          participantId: foundProfile.id,
+          centerId: selectedOrgId,
+          program_id: selectedStampProgram.program_id,
+          program_title: selectedStampProgram.program_title,
+        }),
+      })
       setAlreadyStamped(true)
       setStampSuccess(true)
       setCancelSuccess(false)
@@ -266,16 +267,13 @@ export default function StampTab({ admin }: Props) {
     setCancelling(true)
     setSearchError('')
     try {
-      const { error } = await supabase.from('stamp_records').delete().eq('id', existingStampId)
-      if (error) throw error
-
       // 신청 기록도 같이 삭제 — 참가자가 처음 상태로 돌아가 재신청 가능
-      const { error: appErr } = await supabase
-        .from('applications')
-        .delete()
-        .eq('participant_id', foundProfile.id)
-        .eq('center_id', orgId)
-      if (appErr) console.warn('[취소] applications 삭제 실패:', appErr.message)
+      const q = new URLSearchParams({
+        participantId: foundProfile.id,
+        centerId: String(orgId),
+        application: 'delete',
+      })
+      await adminApi(`/api/admin/stamps?${q}`, { method: 'DELETE' })
 
       const orgName = ORGANIZATIONS.find(o => o.id === orgId)?.name ?? '기관'
       fetch('/api/send-push', {
@@ -315,21 +313,10 @@ export default function StampTab({ admin }: Props) {
     setCancelDoneMsg(false)
     try {
       const raw = cancelSearchPhone.replace(/\D/g, '')
-      const { data: profile, error: pErr } = await supabase
-        .from('profiles')
-        .select('id, name, phone, birthdate')
-        .eq('phone', raw)
-        .maybeSingle()
-      if (pErr) throw pErr
+      const profile = await fetchProfileByPhone(raw)
       if (!profile) { setCancelSearchError('해당 전화번호로 등록된 참여자가 없습니다'); return }
 
-      const { data: stamp, error: sErr } = await supabase
-        .from('stamp_records')
-        .select('id, stamped_at')
-        .eq('participant_id', profile.id)
-        .eq('center_id', orgId)
-        .maybeSingle()
-      if (sErr) throw sErr
+      const stamp = await fetchStamp(profile.id, orgId)
       if (!stamp) { setCancelSearchError('해당 기관에서 발급된 스탬프가 없습니다'); return }
 
       const orgName = ORGANIZATIONS.find(o => o.id === orgId)?.name ?? ''
@@ -357,15 +344,13 @@ export default function StampTab({ admin }: Props) {
     if (!confirm(`"${cancelTarget.name}" 참가자의 스탬프를 취소하시겠습니까?\n발급된 스탬프 기록이 삭제됩니다.`)) return
     setCancelProcessing(true)
     try {
-      const { error } = await supabase.from('stamp_records').delete().eq('id', cancelTarget.stampId)
-      if (error) throw error
-
-      const { error: appErr } = await supabase
-        .from('applications')
-        .delete()
-        .eq('participant_id', cancelTarget.participantId)
-        .eq('center_id', cancelTarget.centerId)
-      if (appErr) console.warn('[취소] applications 삭제 실패:', appErr.message)
+      // 신청 기록도 같이 삭제 — 참가자가 처음 상태로 돌아가 재신청 가능
+      const q = new URLSearchParams({
+        participantId: cancelTarget.participantId,
+        centerId: String(cancelTarget.centerId),
+        application: 'delete',
+      })
+      await adminApi(`/api/admin/stamps?${q}`, { method: 'DELETE' })
 
       fetch('/api/send-push', {
         method: 'POST',

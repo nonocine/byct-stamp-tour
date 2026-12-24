@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react'
 import { Link2, ExternalLink, RefreshCw, Save, CheckCircle } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
+import { adminApi } from '@/lib/apiClient'
 import { ORGANIZATIONS } from '@/lib/data'
 import OrgIcon from '@/components/OrgIcon'
 import type { AdminUser } from '@/components/AdminProvider'
@@ -37,14 +38,10 @@ export default function LinkTab({ admin }: Props) {
     setSavedLinkId(null)
     try {
       const url = (linkUrls[orgId] ?? '').trim()
-      const org = ORGANIZATIONS.find(o => o.id === orgId)
-      const { error } = await supabase.from('centers').upsert({
-        id: orgId,
-        name: org?.name ?? '',
-        program_url: url || null,
-        updated_at: new Date().toISOString(),
+      await adminApi('/api/admin/centers', {
+        method: 'PUT',
+        body: JSON.stringify({ centerId: orgId, program_url: url }),
       })
-      if (error) throw error
       setSavedLinkId(orgId)
       setTimeout(() => setSavedLinkId(curr => (curr === orgId ? null : curr)), 1500)
     } catch (e: any) {

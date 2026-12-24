@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { Award, ChevronRight, LogIn, RefreshCw, Info, Star, FileDown } from 'lucide-react'
-import { supabase } from '@/lib/supabase'
+import { meApi } from '@/lib/apiClient'
 import { ORGANIZATIONS, TOTAL_CENTERS, getOrgById } from '@/lib/data'
 import StampGrid from '@/components/StampGrid'
 import OrgIcon from '@/components/OrgIcon'
@@ -45,25 +45,18 @@ export default function StampsPage() {
   async function fetchAll() {
     if (!profile) return
     setFetching(true)
+    // 모두 서버 경유 — 본인 것만 반환된다.
+    const quiet = (e: unknown) => { console.warn('[스탬프] 불러오기 실패:', e); return null }
     const [stampsRes, reviewsRes, appsRes] = await Promise.all([
-      supabase
-        .from('stamp_records')
-        .select('id, center_id, center_name, approved_by, stamped_at')
-        .eq('participant_id', profile.id)
-        .order('stamped_at', { ascending: false }),
-      // reviews 는 RLS로 잠겨 있어 서버 경유. 본인 것만 반환된다.
-      fetch('/api/me/reviews', { cache: 'no-store' })
-        .then(r => (r.ok ? r.json() : null))
-        .catch(() => null),
-      supabase
-        .from('applications')
-        .select('center_id')
-        .eq('participant_id', profile.id)
-        .eq('status', 'approved'),
+      meApi<{ stamps: StampRecord[] }>('/api/me/stamps').catch(quiet),
+      meApi<{ reviews: ReviewRecord[] }>('/api/me/reviews').catch(quiet),
+      meApi<{ applications: { center_id: number; status: string }[] }>('/api/me/applications').catch(quiet),
     ])
-    setRecords(stampsRes.data ?? [])
+    setRecords(stampsRes?.stamps ?? [])
     setReviews(reviewsRes?.reviews ?? [])
-    setApprovedOrgIds(new Set((appsRes.data ?? []).map((a: any) => a.center_id)))
+    setApprovedOrgIds(
+      new Set((appsRes?.applications ?? []).filter(a => a.status === 'approved').map(a => a.center_id)),
+    )
     setFetching(false)
   }
 

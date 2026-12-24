@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { LogOut, Shield, RefreshCw } from 'lucide-react'
-import { supabase } from '@/lib/supabase'
+import { adminApi } from '@/lib/apiClient'
 import { useAdmin } from '@/components/AdminProvider'
 import DashboardTab from './tabs/DashboardTab'
 import StampTab from './tabs/StampTab'
@@ -36,15 +36,11 @@ export default function AdminPage() {
     let cancelled = false
     ;(async () => {
       try {
-        let q = supabase
-          .from('applications')
-          .select('id', { count: 'exact', head: true })
-          .eq('status', 'pending')
-        if (admin.role === 'center') {
-          if (!admin.center_id) { if (!cancelled) setPendingCount(0); return }
-          q = q.eq('center_id', admin.center_id)
+        if (admin.role === 'center' && !admin.center_id) {
+          if (!cancelled) setPendingCount(0)
+          return
         }
-        const { count } = await q
+        const { count } = await adminApi('/api/admin/applications?view=count')
         if (!cancelled) setPendingCount(count ?? 0)
       } catch {
         // 카운트 실패는 조용히 무시

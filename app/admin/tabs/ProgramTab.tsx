@@ -4,7 +4,7 @@ import { storageViewUrl } from '@/lib/storageRef'
 import {
   Edit2, RefreshCw, PlusCircle, Image as ImageIcon, Upload, FileText, ExternalLink, Trash2,
 } from 'lucide-react'
-import { supabase } from '@/lib/supabase'
+import { adminApi } from '@/lib/apiClient'
 import { ORGANIZATIONS, TOTAL_CENTERS } from '@/lib/data'
 import { fetchAllPrograms } from '@/lib/programs'
 import type { Program } from '@/lib/types'
@@ -148,22 +148,10 @@ export default function ProgramTab({ admin }: Props) {
 
     setUploadingLogoOrgId(orgId)
     try {
-      const rawExt = (file.name.split('.').pop() ?? 'png').toLowerCase()
-      const ext = rawExt.replace(/[^a-z0-9]/g, '').slice(0, 5) || 'png'
-      const path = `${orgId}-${Date.now()}.${ext}`
-
-      const { error: uploadErr } = await supabase.storage
-        .from('org-logos')
-        .upload(path, file, { cacheControl: '3600', upsert: false, contentType: file.type })
-      if (uploadErr) throw uploadErr
-
-      const { data: pub } = supabase.storage.from('org-logos').getPublicUrl(path)
-      const publicUrl = pub.publicUrl
-
-      const { error: dbErr } = await supabase
-        .from('organization_logos')
-        .upsert({ center_id: orgId, logo_url: publicUrl }, { onConflict: 'center_id' })
-      if (dbErr) throw dbErr
+      const form = new FormData()
+      form.append('orgId', String(orgId))
+      form.append('file', file)
+      await adminApi('/api/admin/org-logos', { method: 'POST', body: form })
 
       await refreshOrgLogos()
     } catch (err: any) {

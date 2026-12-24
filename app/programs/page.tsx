@@ -6,6 +6,7 @@ import OrgIcon from '@/components/OrgIcon'
 import { ORGANIZATIONS, TOTAL_CENTERS } from '@/lib/data'
 import { fetchAllPrograms } from '@/lib/programs'
 import { supabase } from '@/lib/supabase'
+import { ApiError, meApi } from '@/lib/apiClient'
 import { useAuth } from '@/components/AuthProvider'
 import type { KakaoMapOrg } from '@/components/KakaoMap'
 import type { Program } from '@/lib/types'
@@ -99,15 +100,18 @@ export default function ProgramsPage() {
 
   async function loadApplications() {
     if (!profile) return
-    const { data } = await supabase
-      .from('applications')
-      .select('center_id, status, program_id')
-      .eq('participant_id', profile.id)
+    let applications: { center_id: number; status: AppStatus; program_id: string | null }[]
+    try {
+      applications = (await meApi('/api/me/applications')).applications
+    } catch (e) {
+      console.warn('[프로그램] 신청 내역 불러오기 실패:', e)
+      return
+    }
     const statusMap: Record<number, AppStatus> = {}
     const progMap: Record<number, string | null> = {}
-    ;(data ?? []).forEach((r: any) => {
+    applications.forEach(r => {
       if (r.center_id != null && r.status) {
-        statusMap[r.center_id] = r.status as AppStatus
+        statusMap[r.center_id] = r.status
         progMap[r.center_id] = r.program_id ?? null
       }
     })
@@ -117,17 +121,12 @@ export default function ProgramsPage() {
 
   async function loadStamps() {
     if (!profile) return
-    const { data } = await supabase
-      .from('stamp_records')
-      .select('center_id')
-      .eq('participant_id', profile.id)
-    setStampedCenters(
-      new Set(
-        (data ?? [])
-          .map((r: any) => r.center_id)
-          .filter((id: any): id is number => typeof id === 'number'),
-      ),
-    )
+    try {
+      const { stamps } = await meApi<{ stamps: { center_id: number }[] }>('/api/me/stamps')
+      setStampedCenters(new Set(stamps.map(s => s.center_id)))
+    } catch (e) {
+      console.warn('[프로그램] 스탬프 불러오기 실패:', e)
+    }
   }
 
   // 같은 기관에 이미(거절 제외) 신청한 다른 프로그램이 있으면 true
@@ -139,108 +138,36 @@ export default function ProgramsPage() {
 
   async function handleApplyComplete(org: { id: number; name: string }, program: Program) {
     const orgId = org.id
-    console.log('[신청 완료] 호출됨, orgId =', orgId, 'programId =', program.id)
-
     if (!profile) {
-      console.warn('[신청 완료] 로그인 정보 없음 — profile is null')
       alert('로그인 후 이용해주세요.')
       return
     }
-    console.log('[신청 완료] 로그인 사용자 profile:', {
-      id: profile.id,
-      name: profile.name,
-      phone: profile.phone,
-    })
-
     // 같은 기관 다른 프로그램 중복 신청 차단
     if (isBlockedByOtherProgram(orgId, program.id)) {
-      console.log('[신청 완료] 같은 기관 다른 프로그램 이미 신청 — 중복 안내')
       setDupNotice(true)
       return
     }
 
     const currentStatus = appStatusByCenter[orgId]
-    if (currentStatus && currentStatus !== 'rejected') {
-      console.log('[신청 완료] 이미 신청한 프로그램, 무시 — 상태:', currentStatus)
-      return
-    }
-
-    const payload = {
-      participant_id: profile.id,
-      participant_name: profile.name,
-      participant_phone: profile.phone,
-      center_id: orgId,
-      center_name: org.name,
-      program_id: program.id,
-      program_title: program.title,
-      status: 'pending',
-    }
-
-    // 필수 필드 누락 사전 검증
-    const missing = (Object.entries(payload) as [string, any][])
-      .filter(([k, v]) => k !== 'status' && (v === undefined || v === null || v === ''))
-      .map(([k]) => k)
-    if (missing.length > 0) {
-      console.error('[신청 완료] 필수 필드 누락:', missing, payload)
-      alert(`필수 정보가 누락되어 저장할 수 없습니다: ${missing.join(', ')}`)
-      return
-    }
-
-    console.log(
-      '[신청 완료] supabase.from("applications").upsert(payload, { onConflict: "participant_id,center_id" })',
-    )
-    console.log('[신청 완료] payload =', payload)
+    if (currentStatus && currentStatus !== 'rejected') return
 
     setSubmittingProgramId(program.id)
     try {
-      // 1. applications 테이블 존재 여부 사전 확인 (table not found 식별용)
-      const probe = await supabase.from('applications').select('id').limit(1)
-      if (probe.error) {
-        console.error('[신청 완료] applications 테이블 접근 실패:', probe.error)
-        // 테이블이 없으면 PGRST205 ("relation ... does not exist")
-        if ((probe.error as any).code === 'PGRST205' || (probe.error.message ?? '').includes('does not exist')) {
-          alert(
-            'Supabase에 applications 테이블이 없습니다.\n' +
-              'supabase/schema.sql 의 applications 테이블 / 정책을 SQL Editor 에서 실행해주세요.',
-          )
-          return
-        }
-      }
-
-      const { data, error } = await supabase
-        .from('applications')
-        .upsert(payload, { onConflict: 'participant_id,center_id' })
-        .select()
-
-      if (error) {
-        console.error('[신청 완료] upsert 오류 — full error object:', error)
-        console.error('[신청 완료] error.message:', error.message)
-        console.error('[신청 완료] error.code   :', (error as any).code)
-        console.error('[신청 완료] error.details:', (error as any).details)
-        console.error('[신청 완료] error.hint   :', (error as any).hint)
-        throw error
-      }
-
-      console.log('[신청 완료] 저장 성공, 응답 데이터:', data)
+      await meApi('/api/me/applications', {
+        method: 'POST',
+        body: JSON.stringify({ program_id: program.id }),
+      })
       setAppStatusByCenter(prev => ({ ...prev, [orgId]: 'pending' }))
       setAppProgramByCenter(prev => ({ ...prev, [orgId]: program.id }))
     } catch (e: any) {
-      const rawMsg = e?.message ?? ''
-      const msg = rawMsg.toLowerCase()
-      console.error('[신청 완료] catch — exception:', e)
-
-      let userMsg = '신청 완료 등록에 실패했습니다. 다시 시도해주세요.'
-      if (msg.includes('failed to fetch') || msg.includes('network')) {
-        userMsg = '네트워크 오류가 발생했습니다.'
-      } else if ((e as any)?.code === 'PGRST205' || msg.includes('does not exist')) {
-        userMsg = 'applications 테이블이 없습니다. 관리자에게 문의해주세요.'
-      } else if ((e as any)?.code === '23503') {
-        userMsg = '참가자 정보를 찾을 수 없습니다. 다시 로그인 해주세요.'
-      } else if (rawMsg) {
-        // 개발 단계 — 실제 메시지를 보여주면 디버깅이 쉬워짐
-        userMsg = `신청 완료 등록 실패: ${rawMsg}`
-      }
-      alert(userMsg)
+      console.error('[신청 완료] 실패:', e)
+      // 다른 기기에서 이미 신청한 경우 — 화면을 실제 상태로 맞춘다
+      if (e instanceof ApiError && e.status === 409) loadApplications()
+      alert(
+        e instanceof ApiError
+          ? e.message
+          : '네트워크 오류가 발생했습니다. 인터넷 연결을 확인하고 다시 시도해주세요.',
+      )
     } finally {
       setSubmittingProgramId(null)
     }

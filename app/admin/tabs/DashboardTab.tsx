@@ -1,7 +1,7 @@
 'use client'
 import { useCallback, useEffect, useState } from 'react'
 import { BarChart3, Users, Stamp, TrendingUp, RefreshCw, ChevronLeft, ChevronRight, ChevronDown } from 'lucide-react'
-import { supabase } from '@/lib/supabase'
+import { adminApi } from '@/lib/apiClient'
 import { ORGANIZATIONS, TOTAL_CENTERS } from '@/lib/data'
 import OrgIcon from '@/components/OrgIcon'
 import type { AdminUser } from '@/components/AdminProvider'
@@ -40,55 +40,12 @@ export default function DashboardTab({ admin }: Props) {
 
     setCenterLoading(centerId)
     try {
-      // 해당 기관에서 발급된 스탬프 기록
-      const { data: stamps } = await supabase
-        .from('stamp_records')
-        .select('participant_id, stamped_at')
-        .eq('center_id', centerId)
-        .order('stamped_at', { ascending: false })
-      const records = (stamps ?? []) as { participant_id: string; stamped_at: string }[]
-      const pids = Array.from(new Set(records.map(r => r.participant_id).filter(Boolean)))
-      if (pids.length === 0) {
-        setCenterParticipants(prev => ({ ...prev, [centerId]: [] }))
-        return
-      }
-
-      // profiles 조인 — 이름/전화번호
-      const { data: profiles } = await supabase
-        .from('profiles')
-        .select('id, name, phone')
-        .in('id', pids)
-      const profileMap: Record<string, { name: string; phone: string }> = {}
-      ;(profiles ?? []).forEach((p: any) => { profileMap[p.id] = { name: p.name, phone: p.phone } })
-
-      // 각 참가자의 총 보유 스탬프 수 (기관 중복 제거)
-      const { data: allStamps } = await supabase
-        .from('stamp_records')
-        .select('participant_id, center_id')
-        .in('participant_id', pids)
-      const orgsById: Record<string, Set<number>> = {}
-      ;(allStamps ?? []).forEach((s: any) => {
-        if (!s.participant_id) return
-        if (!orgsById[s.participant_id]) orgsById[s.participant_id] = new Set()
-        orgsById[s.participant_id].add(s.center_id)
-      })
-
-      // 참가자별 1건으로 정리 (해당 기관 획득일 기준)
-      const seen = new Set<string>()
-      const list: CenterParticipant[] = []
-      records.forEach(r => {
-        if (!r.participant_id || seen.has(r.participant_id)) return
-        seen.add(r.participant_id)
-        const prof = profileMap[r.participant_id]
-        list.push({
-          id: r.participant_id,
-          name: prof?.name ?? '',
-          phone: prof?.phone ?? '',
-          totalStamps: orgsById[r.participant_id]?.size ?? 0,
-          stampedAt: r.stamped_at,
-        })
-      })
-      setCenterParticipants(prev => ({ ...prev, [centerId]: list }))
+      const { participants } = await adminApi<{ participants: CenterParticipant[] }>(
+        `/api/admin/dashboard?view=center&centerId=${centerId}`,
+      )
+      setCenterParticipants(prev => ({ ...prev, [centerId]: participants }))
+    } catch (e) {
+      console.warn('[대시보드] 기관 참가자 불러오기 실패:', e)
     } finally {
       setCenterLoading(null)
     }
@@ -97,74 +54,15 @@ export default function DashboardTab({ admin }: Props) {
   const loadStats = useCallback(async () => {
     setStatsLoading(true)
     try {
-      // ── 슈퍼관리자: 전체 데이터 ──────────────────────────────────────
-      if (admin.role === 'super') {
-        const [profilesRes, stampsRes] = await Promise.all([
-          supabase.from('profiles').select('id', { count: 'exact', head: true }),
-          supabase.from('stamp_records').select('center_id, participant_id'),
-        ])
-        const totalProfiles = profilesRes.count ?? 0
-        const allStamps: { center_id: number; participant_id: string }[] = stampsRes.data ?? []
-        const totalStamps = allStamps.length
-
-        const participantOrgs: Record<string, Set<number>> = {}
-        allStamps.forEach(r => {
-          if (!participantOrgs[r.participant_id]) participantOrgs[r.participant_id] = new Set()
-          participantOrgs[r.participant_id].add(r.center_id)
-        })
-        const completions = Object.values(participantOrgs).filter(s => s.size >= TOTAL_CENTERS).length
-        const participants = Object.keys(participantOrgs).length
-
-        const countMap: Record<number, number> = {}
-        allStamps.forEach(s => { countMap[s.center_id] = (countMap[s.center_id] ?? 0) + 1 })
-
-        const centerBreakdown = ORGANIZATIONS.map(org => ({
-          center_id: org.id,
-          center_name: org.name,
-          count: countMap[org.id] ?? 0,
-        })).sort((a, b) => b.count - a.count)
-
-        setStats({ totalProfiles, participants, totalStamps, completions, centerBreakdown })
-        return
-      }
-
-      // ── 기관관리자: 본인 기관 스탬프를 받은 참가자만 ───────────────
-      if (!admin.center_id) {
+      if (admin.role === 'center' && !admin.center_id) {
         setStats({ totalProfiles: 0, participants: 0, totalStamps: 0, completions: 0, centerBreakdown: [] })
         return
       }
-
-      const { data: ourStamps } = await supabase
-        .from('stamp_records')
-        .select('participant_id')
-        .eq('center_id', admin.center_id)
-      const myPids = Array.from(
-        new Set((ourStamps ?? []).map((r: any) => r.participant_id).filter(Boolean))
-      ) as string[]
-
-      const totalProfiles = myPids.length
-      const totalStamps = (ourStamps ?? []).length
-
-      const { data: allTheirStamps } = myPids.length > 0
-        ? await supabase
-            .from('stamp_records')
-            .select('center_id, participant_id')
-            .in('participant_id', myPids)
-        : { data: [] as any[] }
-
-      const participantOrgs: Record<string, Set<number>> = {}
-      ;(allTheirStamps ?? []).forEach((r: any) => {
-        if (!participantOrgs[r.participant_id]) participantOrgs[r.participant_id] = new Set()
-        participantOrgs[r.participant_id].add(r.center_id)
-      })
-      const completions = Object.values(participantOrgs).filter(s => s.size >= TOTAL_CENTERS).length
-
-      const myOrg = ORGANIZATIONS.find(o => o.id === admin.center_id)
-      const centerBreakdown = myOrg
-        ? [{ center_id: myOrg.id, center_name: myOrg.name, count: totalStamps }]
-        : []
-
-      setStats({ totalProfiles, participants: myPids.length, totalStamps, completions, centerBreakdown })
+      // 기관관리자는 서버가 본인 기관 참가자만 집계한다
+      const { stats } = await adminApi<{ stats: StatsData }>('/api/admin/dashboard?view=stats')
+      setStats(stats)
+    } catch (e) {
+      console.warn('[대시보드] 현황 불러오기 실패:', e)
     } finally {
       setStatsLoading(false)
     }
@@ -173,51 +71,11 @@ export default function DashboardTab({ admin }: Props) {
   const loadRanking = useCallback(async () => {
     setRankLoading(true)
     try {
-      let scopedPids: string[] | null = null
-      if (admin.role === 'center') {
-        if (!admin.center_id) { setRanking([]); return }
-        const { data: pidRows } = await supabase
-          .from('stamp_records')
-          .select('participant_id')
-          .eq('center_id', admin.center_id)
-        scopedPids = Array.from(
-          new Set((pidRows ?? []).map((r: any) => r.participant_id).filter(Boolean))
-        ) as string[]
-        if (scopedPids.length === 0) { setRanking([]); return }
-      }
-
-      let q = supabase
-        .from('stamp_records')
-        .select('participant_id, participant_name, participant_phone, center_id')
-      if (scopedPids) q = q.in('participant_id', scopedPids)
-      const { data } = await q
-      if (!data) return
-
-      const map: Record<string, { name: string; phone: string; centers: Set<number> }> = {}
-      ;(data as any[]).forEach(s => {
-        if (!s.participant_id) return
-        if (!map[s.participant_id]) {
-          map[s.participant_id] = {
-            name: s.participant_name ?? '',
-            phone: s.participant_phone ?? '',
-            centers: new Set(),
-          }
-        }
-        map[s.participant_id].centers.add(s.center_id)
-      })
-
-      const rows = Object.entries(map)
-        .map(([id, v]) => ({
-          id,
-          name: v.name || '익명',
-          phoneSuffix: (v.phone || '').slice(-4),
-          count: v.centers.size,
-        }))
-        .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'ko'))
-
-      // 2개 이상 기관 참여자는 전원 표시, 그보다 적으면 상위 10명까지 채움
-      const multi = rows.filter(r => r.count >= 2)
-      setRanking(multi.length >= 10 ? multi : rows.slice(0, 10))
+      if (admin.role === 'center' && !admin.center_id) { setRanking([]); return }
+      const { ranking } = await adminApi('/api/admin/dashboard?view=ranking')
+      setRanking(ranking)
+    } catch (e) {
+      console.warn('[대시보드] 랭킹 불러오기 실패:', e)
     } finally {
       setRankLoading(false)
     }
@@ -226,42 +84,14 @@ export default function DashboardTab({ admin }: Props) {
   const loadDashParticipants = useCallback(async (p: number) => {
     setDashLoading(true)
     try {
-      let scopedIds: string[] | null = null
-      if (admin.role === 'center') {
-        if (!admin.center_id) { setDashParticipants([]); setDashTotal(0); return }
-        const { data: pidRows } = await supabase
-          .from('stamp_records')
-          .select('participant_id')
-          .eq('center_id', admin.center_id)
-        scopedIds = Array.from(
-          new Set((pidRows ?? []).map((r: any) => r.participant_id).filter(Boolean))
-        ) as string[]
-        if (scopedIds.length === 0) { setDashParticipants([]); setDashTotal(0); return }
-      }
-
-      const from = p * PAGE_SIZE
-      let pq = supabase
-        .from('profiles')
-        .select('id, name, phone, created_at', { count: 'exact' })
-        .order('created_at', { ascending: false })
-        .range(from, from + PAGE_SIZE - 1)
-      if (scopedIds) pq = pq.in('id', scopedIds)
-
-      const { data: profiles, count } = await pq
-
-      if (!profiles) return
-      setDashTotal(count ?? 0)
-
-      const ids = profiles.map(pr => pr.id)
-      const { data: stampData } = ids.length > 0
-        ? await supabase.from('stamp_records').select('participant_id').in('participant_id', ids)
-        : { data: [] }
-
-      const countById: Record<string, number> = {}
-      ;(stampData ?? []).forEach(s => {
-        if (s.participant_id) countById[s.participant_id] = (countById[s.participant_id] ?? 0) + 1
-      })
-      setDashParticipants(profiles.map(pr => ({ ...pr, stampCount: countById[pr.id] ?? 0 })))
+      if (admin.role === 'center' && !admin.center_id) { setDashParticipants([]); setDashTotal(0); return }
+      const { participants, total } = await adminApi<{ participants: DashboardProfileRow[]; total: number }>(
+        `/api/admin/participants?page=${p}&size=${PAGE_SIZE}`,
+      )
+      setDashTotal(total)
+      setDashParticipants(participants)
+    } catch (e) {
+      console.warn('[대시보드] 참가자 불러오기 실패:', e)
     } finally {
       setDashLoading(false)
     }

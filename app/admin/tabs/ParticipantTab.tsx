@@ -4,7 +4,7 @@ import {
   Users, Search, RefreshCw, Trash2, ChevronLeft, ChevronRight, ChevronDown, ChevronUp,
   X, Edit2, Download,
 } from 'lucide-react'
-import { supabase } from '@/lib/supabase'
+import { adminApi } from '@/lib/apiClient'
 import { ORGANIZATIONS, TOTAL_CENTERS } from '@/lib/data'
 import { deleteParticipantsCascade, fetchAllParticipantIds } from '@/lib/participants'
 import { exportParticipantsExcel } from '@/lib/exportParticipants'
@@ -114,72 +114,23 @@ export default function ParticipantTab({ admin }: Props) {
         return
       }
 
-      let filterIds: string[] | null = null
-      if (effectiveCenterId !== null && exportProgramId) {
+      const q = new URLSearchParams()
+      if (effectiveCenterId !== null) {
+        q.set('centerId', String(effectiveCenterId))
         // 차수 선택 시: 그 차수 스탬프를 받은 참가자 + 그 차수에 승인된 신청자(아직 스탬프 전)
-        const [{ data: stampRows }, { data: appRows }] = await Promise.all([
-          supabase.from('stamp_records').select('participant_id')
-            .eq('center_id', effectiveCenterId).eq('program_id', exportProgramId),
-          supabase.from('applications').select('participant_id')
-            .eq('center_id', effectiveCenterId).eq('program_id', exportProgramId).eq('status', 'approved'),
-        ])
-        filterIds = Array.from(new Set(
-          [...(stampRows ?? []), ...(appRows ?? [])].map((r: any) => r.participant_id).filter(Boolean)
-        ))
-        if (filterIds.length === 0) {
-          setPList([])
-          setPTotal(0)
-          return
-        }
-      } else if (effectiveCenterId !== null) {
-        const { data: pidRows } = await supabase
-          .from('stamp_records')
-          .select('participant_id')
-          .eq('center_id', effectiveCenterId)
-        filterIds = Array.from(
-          new Set((pidRows ?? []).map((r: any) => r.participant_id).filter(Boolean))
-        )
-        if (filterIds.length === 0) {
-          setPList([])
-          setPTotal(0)
-          return
-        }
+        if (exportProgramId) q.set('programId', exportProgramId)
       }
+      if (search.trim()) q.set('search', search.trim())
 
-      let query = supabase
-        .from('profiles')
-        .select('id, name, phone, birthdate, created_at', { count: 'exact' })
-        .order('created_at', { ascending: false })
-
-      if (filterIds) query = query.in('id', filterIds)
-
-      const term = search.trim()
-      if (term) {
-        const raw = term.replace(/\D/g, '')
-        const isNumericOnly = raw.length > 0 && raw.length === term.replace(/[\s-]/g, '').length
-        if (isNumericOnly) {
-          query = query.ilike('phone', `%${raw}%`)
-        } else if (raw.length >= 3) {
-          query = query.or(`name.ilike.%${term}%,phone.ilike.%${raw}%`)
-        } else {
-          query = query.ilike('name', `%${term}%`)
-        }
-      }
-
-      const { data: profiles, count } = await query
-      if (!profiles) return
-      setPTotal(count ?? 0)
-
-      const ids = profiles.map(pr => pr.id)
-      const { data: stampData } = ids.length > 0
-        ? await supabase.from('stamp_records').select('participant_id').in('participant_id', ids)
-        : { data: [] }
-
-      const countById: Record<string, number> = {}
-      ;(stampData ?? []).forEach((s: any) => {
-        if (s.participant_id) countById[s.participant_id] = (countById[s.participant_id] ?? 0) + 1
-      })
-      setPList(profiles.map(pr => ({ ...pr, stampCount: countById[pr.id] ?? 0 })))
+      const { participants, total } = await adminApi<{ participants: ParticipantRow[]; total: number }>(
+        `/api/admin/participants?${q}`,
+      )
+      setPTotal(total)
+      setPList(participants)
+    } catch (e) {
+      console.warn('[참가자 목록] 불러오기 실패:', e)
+      setPList([])
+      setPTotal(0)
     } finally {
       setPLoading(false)
     }
@@ -216,22 +167,13 @@ export default function ParticipantTab({ admin }: Props) {
   async function loadParticipantStamps(participantId: string) {
     setPStampsLoading(true)
     try {
-      const { data } = await supabase
-        .from('stamp_records')
-        .select('*')
-        .eq('participant_id', participantId)
-
-      const stamps = (data ?? [])
-        .map((s: any) => ({
-          id: s.id,
-          center_id: s.center_id,
-          center_name: s.center_name,
-          approved_by: s.approved_by,
-          stamped_at: s.stamped_at,
-        }))
-        .sort((a, b) => new Date(b.stamped_at).getTime() - new Date(a.stamped_at).getTime())
-
+      const { stamps } = await adminApi<{ stamps: StampRecordRow[] }>(
+        `/api/admin/stamps?all=1&participantId=${encodeURIComponent(participantId)}`,
+      )
       setPStamps(stamps)
+    } catch (e) {
+      console.warn('[참가자 스탬프] 불러오기 실패:', e)
+      setPStamps([])
     } finally {
       setPStampsLoading(false)
     }
@@ -275,25 +217,10 @@ export default function ParticipantTab({ admin }: Props) {
 
     setSaving(true)
     try {
-      const { data: dup } = await supabase
-        .from('profiles')
-        .select('id')
-        .eq('phone', rawPhone)
-        .neq('id', editId)
-        .maybeSingle()
-      if (dup) { setSaveError('이미 사용 중인 전화번호입니다'); return }
-
-      const { error } = await supabase.from('profiles').update({
-        name: trimmedName,
-        phone: rawPhone,
-        birthdate: rawBirth,
-      }).eq('id', editId)
-      if (error) throw error
-
-      await supabase.from('stamp_records').update({
-        participant_name: trimmedName,
-        participant_phone: rawPhone,
-      }).eq('participant_id', editId)
+      await adminApi('/api/admin/participants', {
+        method: 'PATCH',
+        body: JSON.stringify({ id: editId, name: trimmedName, phone: rawPhone, birthdate: rawBirth }),
+      })
 
       setEditId(null)
       loadParticipants(pPage, pSearch, pCenterId)
@@ -319,15 +246,18 @@ export default function ParticipantTab({ admin }: Props) {
   async function handleDeleteStamp(sr: StampRecordRow, participantId: string) {
     if (admin.role !== 'super') return
     if (!confirm(`이 스탬프 기록을 삭제할까요?\n(${sr.center_name})`)) return
-    const { error } = await supabase.from('stamp_records').delete().eq('id', sr.id)
-    if (error) { alert('삭제 실패: ' + error.message); return }
-
-    const { error: appErr } = await supabase
-      .from('applications')
-      .delete()
-      .eq('participant_id', participantId)
-      .eq('center_id', sr.center_id)
-    if (appErr) console.warn('[취소] applications 삭제 실패:', appErr.message)
+    try {
+      // 신청 기록도 같이 삭제된다
+      const q = new URLSearchParams({
+        participantId,
+        centerId: String(sr.center_id),
+        application: 'delete',
+      })
+      await adminApi(`/api/admin/stamps?${q}`, { method: 'DELETE' })
+    } catch (e: any) {
+      alert('삭제 실패: ' + (e.message ?? ''))
+      return
+    }
 
     fetch('/api/send-push', {
       method: 'POST',

@@ -1,5 +1,6 @@
 import * as XLSX from 'xlsx'
-import { supabase } from '@/lib/supabase'
+import { adminApi } from '@/lib/apiClient'
+import { fetchAllPrograms } from '@/lib/programs'
 import { ORGANIZATIONS, TOTAL_CENTERS } from '@/lib/data'
 
 function formatPhone(v: string) {
@@ -58,63 +59,36 @@ export async function exportParticipantsExcel(
   centerId: number | null | undefined,
   programId?: string | null,
 ): Promise<void> {
-  // 1. 기관 필터 시 해당 기관 참가자 ID 목록
-  let filterIds: string[] | null = null
-  if (centerId !== null && centerId !== undefined) {
-    let pidQuery = supabase
-      .from('stamp_records')
-      .select('participant_id')
-      .eq('center_id', centerId)
-    if (programId) pidQuery = pidQuery.eq('program_id', programId)
-    const { data: pidRows } = await pidQuery
-    filterIds = Array.from(
-      new Set((pidRows ?? []).map((r: any) => r.participant_id).filter(Boolean))
-    )
+  // 1. 원본 자료 — 권한 확인 후 서버가 기관·차수에 맞는 것만 돌려준다
+  const q = new URLSearchParams()
+  if (centerId !== null && centerId !== undefined) q.set('centerId', String(centerId))
+  if (programId) q.set('programId', programId)
+  const {
+    profiles: profileList,
+    stamps: stampList,
+    applications: apps,
+    allStamps: countData,
+  } = await adminApi<Record<'profiles' | 'stamps' | 'applications' | 'allStamps', any[]>>(
+    `/api/admin/participants/export?${q}`,
+  )
+  if (centerId !== null && centerId !== undefined && profileList.length === 0) {
+    alert('다운로드할 참가자가 없습니다')
+    return
   }
 
-  // 2. profiles 전체 fetch
-  let pq = supabase
-    .from('profiles')
-    .select('id, name, phone, birthdate, created_at')
-    .order('created_at', { ascending: false })
-  if (filterIds !== null) {
-    if (filterIds.length === 0) {
-      alert('다운로드할 참가자가 없습니다')
-      return
-    }
-    pq = pq.in('id', filterIds)
-  }
-  const { data: profiles } = await pq
-  const profileList = profiles ?? []
-
-  // 3. 스탬프 상세 fetch (centerId 있으면 해당 기관만, programId 있으면 해당 차수만)
-  let sq = supabase
-    .from('stamp_records')
-    .select('participant_id, participant_name, participant_phone, center_id, center_name, program_title, program_id, approved_by, stamped_at')
-    .order('stamped_at', { ascending: false })
-  if (centerId !== null && centerId !== undefined) sq = sq.eq('center_id', centerId)
-  if (programId) sq = sq.eq('program_id', programId)
-  const { data: stamps } = await sq
-  const stampList = stamps ?? []
-
-  // 3-0. program_id 가 있는 스탬프는 해당 회차의 "제목 (날짜)" 로 표시
-  const { data: programRows, error: programError } = await supabase
-    .from('programs')
-    .select('id, organization_id, title, date, time')
+  // 2. program_id 가 있는 스탬프는 해당 회차의 "제목 (날짜)" 로 표시
+  const programRows = await fetchAllPrograms()
   // 기관별 다운로드는 프로그램 목록이 있어야 차수 시트/파일명을 만들 수 있다
-  if (programError && centerId !== null && centerId !== undefined) throw programError
+  if (programRows.length === 0 && centerId !== null && centerId !== undefined) {
+    throw new Error('프로그램 목록을 불러오지 못했습니다. 다시 시도해주세요.')
+  }
   const programLabelById: Record<string, string> = {}
   ;(programRows ?? []).forEach((p: any) => {
     programLabelById[p.id] = p.date ? `${p.title} (${p.date})` : p.title
   })
 
-  // 3-1. 프로그램명 fallback 매핑 — applications 를 participant_id + center_id 로 조인
-  //      (stamp_records.program_title 이 없는 기존 데이터 대비용)
-  let aq = supabase
-    .from('applications')
-    .select('participant_id, center_id, program_title')
-  if (centerId !== null && centerId !== undefined) aq = aq.eq('center_id', centerId)
-  const { data: apps } = await aq
+  // 3. 프로그램명 fallback 매핑 — applications 를 participant_id + center_id 로 조인
+  //    (stamp_records.program_title 이 없는 기존 데이터 대비용)
   const programByKey: Record<string, string> = {}
   ;(apps ?? []).forEach((a: any) => {
     if (!a.participant_id) return
@@ -122,13 +96,6 @@ export async function exportParticipantsExcel(
   })
 
   // 4. 총 스탬프 수 계산용 (전체 기관 수 TOTAL_CENTERS 기준 — distinct center_id)
-  const ids = profileList.map(p => p.id)
-  const { data: countData } = ids.length > 0
-    ? await supabase
-        .from('stamp_records')
-        .select('participant_id, center_id')
-        .in('participant_id', ids)
-    : { data: [] }
   const orgsByPid: Record<string, Set<number>> = {}
   ;(countData ?? []).forEach((s: any) => {
     if (!s.participant_id) return

@@ -1,4 +1,4 @@
-import { supabase } from './supabase'
+import { adminApi } from './apiClient'
 import type { Program } from './types'
 
 /**
@@ -28,14 +28,12 @@ export async function fetchAppliedProgram(
   participantId: string,
   centerId: number,
 ): Promise<AppliedProgram | null> {
-  const { data, error } = await supabase
-    .from('applications')
-    .select('program_id, program_title, status')
-    .eq('participant_id', participantId)
-    .eq('center_id', centerId)
-    .maybeSingle()
-  if (error) {
-    console.warn('[fetchAppliedProgram]', error.message)
+  let data: Partial<AppliedProgram> | null = null
+  try {
+    const q = new URLSearchParams({ view: 'one', participantId, centerId: String(centerId) })
+    data = (await adminApi(`/api/admin/applications?${q}`)).application
+  } catch (e: any) {
+    console.warn('[fetchAppliedProgram]', e?.message)
     return null
   }
   if (!data) return null
