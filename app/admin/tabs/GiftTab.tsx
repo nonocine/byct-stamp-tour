@@ -1,7 +1,7 @@
 'use client'
 /**
  * 관리자 — 기념품 대상자 탭.
- *   센터관리자: 본인 기관만 (서버가 강제). 참가 청소년 중 배부 수량만큼 선정 → 연락 → 수령 서명(전달 완료).
+ *   센터관리자: 본인 기관만 (서버가 강제). 참가 청소년 중 선정(인원 제한 없음) → 연락 → 수령 서명(전달 완료).
  *   슈퍼관리자: 기관을 골라 같은 화면을 본다. '기념품 현황' 탭에서 기관을 누르면 이 패널이 열린다.
  * 데이터는 모두 /api/admin/gifts(·/signature) 로만 읽고 쓴다 (gift_* 테이블·서명 버킷은 브라우저 접근 불가).
  */
@@ -157,8 +157,6 @@ export function GiftCenterPanel({ centerId }: { centerId: number }) {
   }
   if (!data) return null
 
-  const full = stats.selected >= data.quantity
-
   return (
     <div className="space-y-4">
       {/* 요약 */}
@@ -195,7 +193,7 @@ export function GiftCenterPanel({ centerId }: { centerId: number }) {
 
       {/* 선정된 청소년 */}
       <section className="space-y-2">
-        <p className="text-sm font-bold text-gray-900">선정된 청소년 ({stats.selected}/{data.quantity})</p>
+        <p className="text-sm font-bold text-gray-900">선정된 청소년 ({stats.selected}명)</p>
         {data.recipients.length === 0 && (
           <p className="py-6 text-center text-sm text-gray-400 bg-white rounded-2xl border border-gray-100">
             아직 선정한 청소년이 없습니다. 아래 참가 청소년 목록에서 선정해 주세요.
@@ -300,11 +298,6 @@ export function GiftCenterPanel({ centerId }: { centerId: number }) {
           <p className="text-sm font-bold text-gray-900">참가 청소년 ({data.candidates.length}명)</p>
           <p className="text-xs text-gray-400">우리 기관에서 스탬프를 받은 청소년</p>
         </div>
-        {full && (
-          <p className="text-sm font-semibold text-orange-700 bg-orange-50 border border-orange-200 rounded-xl px-3 py-2">
-            배부 수량을 모두 선정했어요. 다른 청소년을 선정하려면 먼저 기존 선정을 취소해 주세요.
-          </p>
-        )}
         <div className="relative">
           <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
           <input
@@ -334,7 +327,7 @@ export function GiftCenterPanel({ centerId }: { centerId: number }) {
               ) : (
                 <button
                   onClick={() => call(`select:${c.participant_id}`, { action: 'select', participant_id: c.participant_id })}
-                  disabled={full || busy !== null}
+                  disabled={busy !== null}
                   className="text-sm font-bold px-4 py-2 rounded-lg bg-orange-500 text-white disabled:bg-gray-200 disabled:text-gray-400"
                 >
                   {busy === `select:${c.participant_id}` ? '...' : '선정'}

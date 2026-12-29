@@ -3,14 +3,14 @@
  * 인증: readSuperAdminSession (byct_admin_session 쿠키, role='super').
  *
  *   GET   → { deadline, rows }
- *   PATCH { center_id, quantity }  배부 수량 수정 (선정 인원보다 적으면 DB 트리거가 거절 → 안내 문구)
+ *   PATCH { center_id, quantity }  배부 수량(계획 수량) 수정 — 선정 인원과 무관
  *   PATCH { deadline: 'YYYY-MM-DD' } 소감문 마감일 수정
  */
 import { NextResponse, type NextRequest } from 'next/server'
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin'
 import { readSuperAdminSession } from '@/lib/adminSession'
 import { getOrgById } from '@/lib/data'
-import { friendlyGiftError, isDateString } from '@/lib/gift'
+import { isDateString } from '@/lib/gift'
 import { loadGiftOverview } from '@/lib/giftServer'
 
 export const runtime = 'nodejs'
@@ -60,11 +60,7 @@ export async function PATCH(req: NextRequest) {
       .update({ quantity })
       .eq('center_id', centerId)
       .select('center_id')
-    if (error) {
-      const friendly = friendlyGiftError(error)
-      if (friendly) return fail(409, friendly)
-      throw new Error(error.message)
-    }
+    if (error) throw new Error(error.message)
     if (!data?.length) {
       // 배부 계획표에 없던 기관 — 새 줄로 넣는다
       const { error: insErr } = await supabase.from('gift_allocations').insert({ center_id: centerId, quantity })

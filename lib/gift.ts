@@ -2,7 +2,7 @@
  * 기념품 대상자 · 소감 본문(300자) — 화면·서버 공용 규칙 (서버 전용 import 금지).
  *
  * 테이블 (RLS 켜짐, 정책 없음 → 서버 API 에서 service_role 로만 접근):
- *   gift_allocations(center_id, quantity)          기관별 배부 수량
+ *   gift_allocations(center_id, quantity)          기관별 배부 수량 (계획 수량 표시용 — 선정 인원을 제한하지 않는다)
  *   gift_recipients(id, center_id, participant_id, selected_by, selected_at, delivered_at, delivered_by,
  *                   receiver_name, signature_path, signed_at)
  *                     DB CHECK: delivered_at 이 있으면 signature_path·receiver_name(빈칸 불가) 필수
@@ -89,22 +89,13 @@ export function formatDeadline(deadline: string): string {
 
 /**
  * gift_* 트리거·제약 에러를 사용자 안내 문구로 바꾼다. 알 수 없는 에러면 null.
- *   gift_recipients_guard : 배부 수량 초과 / 해당 기관 스탬프 없음
- *   gift_allocations_guard: 이미 선정된 인원보다 적게 줄임
+ *   gift_recipients_guard : 해당 기관 스탬프 없음
  *   gift_recipients_participant_id_key (23505): 이미 (다른 기관에서) 선정됨
  */
 export function friendlyGiftError(err: { message?: string; code?: string } | null | undefined): string | null {
   const msg = err?.message ?? ''
-  if (msg.includes('배부 수량')) {
-    return '배부 수량을 모두 선정했어요. 다른 청소년을 선정하려면 먼저 기존 선정을 취소해 주세요.'
-  }
   if (msg.includes('스탬프를 받은 참가자만')) {
     return '우리 기관에서 스탬프를 받은 청소년만 선정할 수 있어요.'
-  }
-  const reduce = msg.match(/이미 선정된 인원\((\d+)명\)/)
-  if (reduce) {
-    const n = reduce[1]
-    return `이미 ${n}명이 선정되어 있어서 배부 수량을 ${n}개보다 적게 줄일 수 없어요. 해당 기관에서 선정을 먼저 취소해 주세요.`
   }
   if (err?.code === '23505' || msg.includes('gift_recipients_participant_id_key')) {
     return '이미 기념품 대상자로 선정된 청소년이에요. 한 청소년은 한 번만 선정할 수 있어요.'
