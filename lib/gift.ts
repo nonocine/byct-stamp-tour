@@ -6,7 +6,8 @@
  *   gift_recipients(id, center_id, participant_id, selected_by, selected_at, delivered_at, delivered_by,
  *                   receiver_name, signature_path, signed_at)
  *                     DB CHECK: delivered_at 이 있으면 signature_path·receiver_name(빈칸 불가) 필수
- *   gift_config(id=1, essay_deadline date)         소감문 마감일 (한국시간 그날 23:59:59 까지)
+ *   gift_config(id=1, essay_deadline date,         실제 접수 마감 (한국시간 그날 23:59:59 까지)
+ *               notice_deadline date|null)         화면에 안내하는 마감 (비어 있으면 essay_deadline)
  *   essays.essay_text                              소감 본문 — DB CHECK: 공백 제외 300자 이상(또는 NULL)
  *   storage gift-signatures (비공개, PNG ≤1MB)     수령 서명 '{center_id}/{recipient_id}.png' — 서버만 접근
  */
@@ -50,6 +51,16 @@ export function deadlineEnd(deadline: string): Date {
 /** 마감이 지났는지 (23:59:59 를 넘긴 순간부터 마감) */
 export function isDeadlinePassed(deadline: string, now: Date = new Date()): boolean {
   return now.getTime() >= deadlineEnd(deadline).getTime() + 1000
+}
+
+/** 화면에 보여 줄 마감일. 안내 마감이 없거나 접수 마감보다 늦으면 접수 마감을 쓴다 */
+export function displayDeadline(notice: string | null, acceptUntil: string): string {
+  return notice && notice <= acceptUntil ? notice : acceptUntil
+}
+
+/** 안내한 마감은 지났지만 아직 접수는 받는 중인지 */
+export function isLateAccepting(s: { deadline: string; closed: boolean }, now: Date = new Date()): boolean {
+  return !s.closed && isDeadlinePassed(s.deadline, now)
 }
 
 /** 한국시간 기준 오늘 'YYYY-MM-DD' */
@@ -124,6 +135,7 @@ export interface MyGiftStatus {
   recipient: boolean
   center_id: number | null
   center_name: string | null
+  /** 화면에 안내하는 마감일. 실제 접수 가능 여부는 closed 로만 판단한다 */
   deadline: string
   closed: boolean
   submitted: boolean
@@ -196,5 +208,7 @@ export interface GiftSummary {
   selected: number
   submitted: number
   delivered: number
+  /** 화면에 안내하는 마감일 */
   deadline: string
+  closed: boolean
 }

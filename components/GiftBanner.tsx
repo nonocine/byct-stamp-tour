@@ -8,7 +8,7 @@ import Link from 'next/link'
 import { useEffect, useState } from 'react'
 import { CheckCircle2, ChevronRight, Gift } from 'lucide-react'
 import type { Profile } from '@/components/AuthProvider'
-import { formatDeadlineMonthDay, type MyGiftStatus } from '@/lib/gift'
+import { formatDeadlineMonthDay, isLateAccepting, type MyGiftStatus } from '@/lib/gift'
 
 /** 본인 기념품 대상 상태. 불러오는 중·실패·비로그인이면 null */
 export function useMyGift(profile: Profile | null): MyGiftStatus | null {
@@ -56,7 +56,7 @@ export default function GiftBanner({ gift }: { gift: MyGiftStatus | null }) {
         <div className="flex-1 min-w-0">
           <p className="font-bold text-emerald-900">소감문 제출 완료</p>
           <p className="text-xs text-emerald-700">
-            {gift.closed ? '참여해 줘서 고마워요!' : `${formatDeadlineMonthDay(gift.deadline)}까지 고칠 수 있어요.`}
+            {gift.closed ? '참여해 줘서 고마워요!' : isLateAccepting(gift) ? '지금도 고칠 수 있어요.' : `${formatDeadlineMonthDay(gift.deadline)}까지 고칠 수 있어요.`}
           </p>
         </div>
         <ChevronRight size={18} className="text-emerald-500" />
@@ -81,7 +81,7 @@ export default function GiftBanner({ gift }: { gift: MyGiftStatus | null }) {
     >
       <Gift size={28} className="flex-shrink-0" />
       <p className="flex-1 font-bold leading-snug">
-        기념품 대상자로 선정되었어요! {formatDeadlineMonthDay(gift.deadline)}까지 소감문을 제출해 주세요.
+        기념품 대상자로 선정되었어요! {isLateAccepting(gift) ? '' : `${formatDeadlineMonthDay(gift.deadline)}까지 `}소감문을 제출해 주세요.
       </p>
       <ChevronRight size={20} className="flex-shrink-0" />
     </Link>

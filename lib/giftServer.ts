@@ -6,6 +6,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { ORGANIZATIONS, getOrgById } from '@/lib/data'
 import { normalizePhone } from '@/lib/smsText'
 import {
+  displayDeadline,
   isDeadlinePassed,
   type GiftCandidate,
   type GiftCenterData,
@@ -45,11 +46,21 @@ export function centerName(centerId: number): string {
   return getOrgById(centerId)?.name ?? `기관 ${centerId}`
 }
 
-export async function loadDeadline(supabase: SupabaseClient): Promise<string> {
-  const { data, error } = await supabase.from('gift_config').select('essay_deadline').eq('id', 1).maybeSingle()
+export interface GiftDeadlines {
+  /** 화면에 안내하는 마감일 */
+  deadline: string
+  /** 실제 접수 마감일 */
+  accept_until: string
+  closed: boolean
+}
+
+export async function loadDeadlines(supabase: SupabaseClient): Promise<GiftDeadlines> {
+  const { data, error } = await supabase.from('gift_config').select('essay_deadline, notice_deadline').eq('id', 1).maybeSingle()
   if (error) throw new Error(error.message)
   if (!data?.essay_deadline) throw new Error('gift_config(id=1) 이 없습니다.')
-  return String(data.essay_deadline).slice(0, 10)
+  const acceptUntil = String(data.essay_deadline).slice(0, 10)
+  const notice = data.notice_deadline ? String(data.notice_deadline).slice(0, 10) : null
+  return { deadline: displayDeadline(notice, acceptUntil), accept_until: acceptUntil, closed: isDeadlinePassed(acceptUntil) }
 }
 
 export async function adminName(supabase: SupabaseClient, id: string, fallback = '관리자'): Promise<string> {
@@ -74,8 +85,8 @@ async function loadProfiles(supabase: SupabaseClient, ids: string[]) {
 
 /** 참가자 본인의 기념품 대상 상태 */
 export async function loadMyGiftStatus(supabase: SupabaseClient, participantId: string): Promise<MyGiftStatus> {
-  const [deadline, recRes, essayRes] = await Promise.all([
-    loadDeadline(supabase),
+  const [{ deadline, closed }, recRes, essayRes] = await Promise.all([
+    loadDeadlines(supabase),
     supabase.from('gift_recipients').select('center_id').eq('participant_id', participantId).maybeSingle(),
     supabase.from('essays').select('essay_text').eq('participant_id', participantId).maybeSingle(),
   ])
@@ -87,7 +98,7 @@ export async function loadMyGiftStatus(supabase: SupabaseClient, participantId: 
     center_id: cid,
     center_name: cid !== null ? centerName(cid) : null,
     deadline,
-    closed: isDeadlinePassed(deadline),
+    closed,
     submitted: !!essayRes.data?.essay_text,
   }
 }
@@ -96,8 +107,8 @@ type StampRow = { participant_id: string | null; participant_name: string | null
 
 /** 한 기관의 기념품 화면 데이터 — 참가 청소년(그 기관 스탬프 보유) + 선정자 + 소감문 */
 export async function loadGiftCenter(supabase: SupabaseClient, centerId: number): Promise<GiftCenterData> {
-  const [deadline, allocRes, stamps, recipients] = await Promise.all([
-    loadDeadline(supabase),
+  const [{ deadline, closed }, allocRes, stamps, recipients] = await Promise.all([
+    loadDeadlines(supabase),
     supabase.from('gift_allocations').select('quantity').eq('center_id', centerId).maybeSingle(),
     fetchAll<StampRow>((a, b) =>
       supabase
@@ -182,16 +193,16 @@ export async function loadGiftCenter(supabase: SupabaseClient, centerId: number)
     center_name: centerName(centerId),
     quantity: allocRes.data?.quantity ?? 0,
     deadline,
-    closed: isDeadlinePassed(deadline),
+    closed,
     candidates,
     recipients: recipientRows,
   }
 }
 
 /** 슈퍼관리자 — 기관별 현황 표 (ORGANIZATIONS 순서) */
-export async function loadGiftOverview(supabase: SupabaseClient): Promise<{ deadline: string; rows: GiftOverviewRow[] }> {
-  const [deadline, allocs, recipients] = await Promise.all([
-    loadDeadline(supabase),
+export async function loadGiftOverview(supabase: SupabaseClient): Promise<GiftDeadlines & { rows: GiftOverviewRow[] }> {
+  const [deadlines, allocs, recipients] = await Promise.all([
+    loadDeadlines(supabase),
     fetchAll<{ center_id: number; quantity: number }>((a, b) => supabase.from('gift_allocations').select('center_id, quantity').range(a, b)),
     fetchAll<{ center_id: number; participant_id: string; delivered_at: string | null }>((a, b) =>
       supabase.from('gift_recipients').select('center_id, participant_id, delivered_at').range(a, b),
@@ -216,12 +227,12 @@ export async function loadGiftOverview(supabase: SupabaseClient): Promise<{ dead
       delivered: rs.filter(r => r.delivered_at).length,
     }
   })
-  return { deadline, rows }
+  return { ...deadlines, rows }
 }
 
 /** 대시보드 카드 — 센터관리자는 본인 기관(centerId), 슈퍼관리자는 전체 합계(null) */
 export async function loadGiftSummary(supabase: SupabaseClient, centerId: number | null): Promise<GiftSummary> {
-  const { deadline, rows } = await loadGiftOverview(supabase)
+  const { deadline, closed, rows } = await loadGiftOverview(supabase)
   const picked = centerId === null ? rows : rows.filter(r => r.center_id === centerId)
   const sum = (k: 'quantity' | 'selected' | 'submitted' | 'delivered') => picked.reduce((n, r) => n + r[k], 0)
   return {
@@ -232,6 +243,7 @@ export async function loadGiftSummary(supabase: SupabaseClient, centerId: number
     submitted: sum('submitted'),
     delivered: sum('delivered'),
     deadline,
+    closed,
   }
 }
 

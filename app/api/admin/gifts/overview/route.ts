@@ -2,9 +2,9 @@
  * 슈퍼관리자 전용 — 기념품 현황 (기관별 배부 수량·선정·소감문 제출·전달 완료) + 수량·마감일 수정.
  * 인증: readSuperAdminSession (byct_admin_session 쿠키, role='super').
  *
- *   GET   → { deadline, rows }
+ *   GET   → { deadline(안내), accept_until(실제 접수), closed, rows }
  *   PATCH { center_id, quantity }  배부 수량(계획 수량) 수정 — 선정 인원과 무관
- *   PATCH { deadline: 'YYYY-MM-DD' } 소감문 마감일 수정
+ *   PATCH { deadline, accept_until } ('YYYY-MM-DD') 안내 마감일·접수 마감일 수정
  */
 import { NextResponse, type NextRequest } from 'next/server'
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin'
@@ -44,8 +44,10 @@ export async function PATCH(req: NextRequest) {
     const supabase = getSupabaseAdmin()
 
     if ('deadline' in body) {
-      if (!isDateString(body.deadline)) return fail(400, '마감일을 올바른 날짜로 입력해 주세요.')
-      const { error } = await supabase.from('gift_config').update({ essay_deadline: body.deadline }).eq('id', 1)
+      const { deadline, accept_until } = body
+      if (!isDateString(deadline) || !isDateString(accept_until)) return fail(400, '마감일을 올바른 날짜로 입력해 주세요.')
+      if (deadline > accept_until) return fail(400, '안내 마감일은 접수 마감일보다 늦을 수 없어요.')
+      const { error } = await supabase.from('gift_config').update({ essay_deadline: accept_until, notice_deadline: deadline }).eq('id', 1)
       if (error) throw new Error(error.message)
       return NextResponse.json({ ok: true })
     }
