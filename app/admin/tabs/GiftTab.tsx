@@ -16,6 +16,7 @@ import {
   dDayLabel,
   formatDeadline,
   formatKstDateTime,
+  isLateAccepting,
   type GiftCenterData,
   type GiftRecipientRow,
 } from '@/lib/gift'
@@ -186,7 +187,7 @@ export function GiftCenterPanel({ centerId }: { centerId: number }) {
         <p className="text-sm text-gray-600">
           소감문 마감 <b>{formatDeadline(data.deadline)}</b> (한국시간 23:59:59까지){' '}
           <span className={`ml-1 text-xs font-bold px-2 py-0.5 rounded-full ${data.closed ? 'bg-gray-200 text-gray-600' : 'bg-orange-100 text-orange-700'}`}>
-            {dDayLabel(data.deadline)}
+            {isLateAccepting(data) ? '추가 접수 중' : dDayLabel(data.deadline)}
           </span>
         </p>
       </div>

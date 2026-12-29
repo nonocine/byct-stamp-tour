@@ -7,7 +7,7 @@
  */
 import { useEffect, useState } from 'react'
 import { ChevronRight, Gift } from 'lucide-react'
-import { dDayLabel, type GiftSummary } from '@/lib/gift'
+import { dDayLabel, isLateAccepting, type GiftSummary } from '@/lib/gift'
 
 export default function GiftSummaryCard({ onOpen }: { onOpen: () => void }) {
   const [summary, setSummary] = useState<GiftSummary | null>(null)
@@ -36,7 +36,7 @@ export default function GiftSummaryCard({ onOpen }: { onOpen: () => void }) {
         `선정 ${s.selected}명`,
         `소감문 제출 ${s.submitted}명`,
         `수령 ${s.delivered}명`,
-        dDayLabel(s.deadline) === '마감' ? '마감 종료' : `마감 ${dDayLabel(s.deadline)}`,
+        s.closed ? '마감 종료' : isLateAccepting(s) ? '추가 접수 중' : `마감 ${dDayLabel(s.deadline)}`,
       ]
     : []
 

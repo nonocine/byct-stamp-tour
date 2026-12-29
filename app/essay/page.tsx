@@ -9,7 +9,7 @@
  *   · 쓰는 중인 글은 이 기기에 임시 저장(새로고침·뒤로가기로 날아가지 않게).
  *   · 사진은 카메라·갤러리 둘 다 고를 수 있게 capture 속성을 쓰지 않는다. 올리기 전에 압축.
  *   · 기념품 대상자는 질문 4개 뒤에 '소감 본문'(공백 제외 300자 이상) 단계가 더 있고,
- *     마감(gift_config.essay_deadline 한국시간 23:59:59) 뒤에는 제출·수정이 막힌다.
+ *     접수 마감(gift_config.essay_deadline 한국시간 23:59:59, 화면 표시는 notice_deadline) 뒤에는 제출·수정이 막힌다.
  *   · 소감문은 기념품 대상자만 쓸 수 있다. 대상자가 아니면(선정 취소 포함) 안내 + 홈 버튼만 보인다.
  */
 import Link from 'next/link'
@@ -34,6 +34,7 @@ import {
   countEssayChars,
   essayTextProblem,
   formatDeadlineMonthDay,
+  isLateAccepting,
   type MyGiftStatus,
 } from '@/lib/gift'
 
@@ -354,7 +355,7 @@ export default function EssayPage() {
         </div>
         <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-sm text-amber-800 leading-relaxed">
           {isRecipient && gift ? (
-            <>🎁 기념품 대상자 소감문이 접수되었어요.<br />{formatDeadlineMonthDay(gift.deadline)}까지는 언제든 다시 들어와서 고칠 수 있어요.</>
+            <>🎁 기념품 대상자 소감문이 접수되었어요.<br />{isLateAccepting(gift) ? '지금도' : `${formatDeadlineMonthDay(gift.deadline)}까지는 언제든`} 다시 들어와서 고칠 수 있어요.</>
           ) : (
             <>💌 소감문을 남겨 주셔서 고마워요!<br />
             더 고치고 싶으면 언제든 다시 들어와서 고칠 수 있어요.</>
@@ -398,7 +399,7 @@ export default function EssayPage() {
           <p className="leading-relaxed">
             <b>기념품 대상자</b>로 선정되었어요!<br />
             기관을 고르고 질문에 답한 뒤, &quot;소감 본문&quot;을 <b>공백 제외 {ESSAY_TEXT_MIN}자 이상</b> 써서{' '}
-            <b>{formatDeadlineMonthDay(gift.deadline)}</b>까지 제출해 주세요. 마감 전까지는 고칠 수 있어요.
+            {isLateAccepting(gift) ? '최대한 빨리' : <><b>{formatDeadlineMonthDay(gift.deadline)}</b>까지</>} 제출해 주세요. 마감 전까지는 고칠 수 있어요.
           </p>
         </div>
       )}

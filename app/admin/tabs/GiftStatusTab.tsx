@@ -36,12 +36,14 @@ function safeCell(v: string): string {
 export default function GiftStatusTab() {
   const [rows, setRows] = useState<GiftOverviewRow[]>([])
   const [deadline, setDeadline] = useState('')
+  const [acceptUntil, setAcceptUntil] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [openCenter, setOpenCenter] = useState<number | null>(null)
   const [editing, setEditing] = useState(false)
   const [qtyDraft, setQtyDraft] = useState<Record<number, string>>({})
   const [deadlineDraft, setDeadlineDraft] = useState('')
+  const [acceptDraft, setAcceptDraft] = useState('')
   const [saving, setSaving] = useState(false)
   const [exporting, setExporting] = useState(false)
 
@@ -54,6 +56,7 @@ export default function GiftStatusTab() {
       if (!res.ok) throw new Error(payload?.error ?? '기념품 현황을 불러오지 못했습니다.')
       setRows(payload.rows as GiftOverviewRow[])
       setDeadline(payload.deadline as string)
+      setAcceptUntil(payload.accept_until as string)
     } catch (e) {
       setError(e instanceof Error ? e.message : '기념품 현황을 불러오지 못했습니다.')
     } finally {
@@ -71,6 +74,7 @@ export default function GiftStatusTab() {
   function startEdit() {
     setQtyDraft(Object.fromEntries(rows.map(r => [r.center_id, String(r.quantity)])))
     setDeadlineDraft(deadline)
+    setAcceptDraft(acceptUntil)
     setEditing(true)
   }
 
@@ -88,8 +92,8 @@ export default function GiftStatusTab() {
     setSaving(true)
     const errors: string[] = []
     try {
-      if (deadlineDraft !== deadline) {
-        const err = await patch({ deadline: deadlineDraft })
+      if (deadlineDraft !== deadline || acceptDraft !== acceptUntil) {
+        const err = await patch({ deadline: deadlineDraft, accept_until: acceptDraft })
         if (err) errors.push(`마감일: ${err}`)
       }
       for (const r of rows) {
@@ -178,19 +182,25 @@ export default function GiftStatusTab() {
               <p className="text-sm text-gray-600">
                 소감문 마감 <b>{formatDeadline(deadline)}</b> 23:59:59{' '}
                 <span className="ml-1 text-xs font-bold px-2 py-0.5 rounded-full bg-orange-100 text-orange-700">{dDayLabel(deadline)}</span>
+                {acceptUntil !== deadline && (
+                  <span className="block text-xs text-gray-500 mt-0.5">실제 접수는 {formatDeadline(acceptUntil)}까지 (다른 화면에는 보이지 않아요)</span>
+                )}
               </p>
             )}
-            {editing && (
-              <label className="flex items-center gap-2 text-sm text-gray-700 mt-1">
-                소감문 마감일
+            {editing && ([
+              ['안내 마감일', deadlineDraft, setDeadlineDraft],
+              ['접수 마감일', acceptDraft, setAcceptDraft],
+            ] as const).map(([label, value, set]) => (
+              <label key={label} className="flex items-center gap-2 text-sm text-gray-700 mt-1">
+                {label}
                 <input
                   type="date"
-                  value={deadlineDraft}
-                  onChange={e => setDeadlineDraft(e.target.value)}
+                  value={value}
+                  onChange={e => set(e.target.value)}
                   className="border border-gray-300 rounded-lg px-2 py-1"
                 />
               </label>
-            )}
+            ))}
           </div>
           <button onClick={load} className="p-2 rounded-lg bg-gray-100 text-gray-600" aria-label="새로고침">
             <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
